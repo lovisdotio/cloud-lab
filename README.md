@@ -1,6 +1,6 @@
 # Cloud Lab
 
-A real-time volumetric cloud renderer for WebGL 2. Fly through a seeded formation, move the light across its rim, or take a section through the density field.
+A real-time volumetric cloud renderer for WebGL 2 and WebGPU. Fly through a seeded formation, move the light across its rim, or take a section through the density field.
 
 [Open Cloud Lab](https://cloud-lab-lovis.vercel.app/) · [Fly through the sunset](https://cloud-lab-lovis.vercel.app/?experience=tide&cinema=1) · [Watch the film](https://cloud-lab-lovis.vercel.app/?film=1)
 
@@ -10,7 +10,7 @@ A real-time volumetric cloud renderer for WebGL 2. Fly through a seeded formatio
 
 ## Use the renderer
 
-Copy [engine](engine/) into a static site. Serve the directory over HTTP and keep the GLSL and noise volume next to the JavaScript modules. No build step or runtime package dependencies.
+Copy [engine](engine/) into a static site. Serve the directory over HTTP and keep the GLSL, WGSL and noise volume next to the JavaScript modules. No build step or runtime package dependencies.
 
 ```html
 <canvas id="sky" width="1280" height="720"></canvas>
@@ -30,7 +30,7 @@ Copy [engine](engine/) into a static site. Serve the directory over HTTP and kee
 </script>
 ```
 
-The renderer owns the canvas context. You own time and the camera. Call `renderer.dispose()` when finished. To use it as a sky in another renderer, pass a separate canvas as a texture. The output includes tone mapping.
+Pass `{backend: 'webgpu'}` as the second argument to `createCloudRenderer` to render with WebGPU instead of WebGL 2. The renderer owns the canvas context. You own time and the camera. Call `renderer.dispose()` when finished. To use it as a sky in another renderer, pass a separate canvas as a texture. The output includes tone mapping.
 
 ## Explore
 

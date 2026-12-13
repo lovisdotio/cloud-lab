@@ -1,6 +1,6 @@
 # Cloud Lab renderer
 
-Copy the entire `engine` folder next to your entry module and serve both over HTTP. The runtime uses WebGL 2 and native ES modules. It loads the GLSL and the noise tile relative to `index.mjs`. No installation, external requests or framework are required.
+Copy the entire `engine` folder next to your entry module and serve both over HTTP. The runtime uses WebGL 2 or WebGPU and native ES modules. It loads the GLSL or WGSL shaders and the noise tile relative to `index.mjs`. No installation, external requests or framework are required.
 
 ## Minimal integration
 
@@ -22,7 +22,7 @@ Copy the entire `engine` folder next to your entry module and serve both over HT
 </script>
 ```
 
-The engine owns the WebGL state of its canvas. For integration into a separate 3D renderer, use an independent canvas or OffscreenCanvas and upload its image as a background texture. The returned image is opaque, display-referred RGB. It already includes the sky, haze, tone mapping and lens pass. Avoid a second tone map. The renderer never installs event listeners or starts its own clock.
+`createCloudRenderer(canvas, {backend: 'webgpu'})` selects WebGPU. The default is `'webgl2'`. Both backends render the same image. The engine owns the WebGL or WebGPU state of its canvas. For integration into a separate 3D renderer, use an independent canvas or OffscreenCanvas and upload its image as a background texture. A WebGPU canvas is cleared once the browser presents it, so upload its image in the same task as `draw` or `still`. The returned image is opaque, display-referred RGB. It already includes the sky, haze, tone mapping and lens pass. Avoid a second tone map. The renderer never installs event listeners or starts its own clock.
 
 ## Inputs
 
@@ -73,7 +73,7 @@ Use `frame(cloud, aspect)` for the authored view, or `orbit(target, distance, ya
 
 * `renderer.draw(state, camera, seconds, {quality: 1, accumulate: true, history: 0.88})` returns the canvas. Quality 0 favours motion, 1 favours live detail and 2 favours stills. Camera and appearance edits clear the temporal history. Pass `accumulate: false` on a time jump.
 * `renderer.still(state, camera, seconds, 8)` resets history and integrates eight jittered passes at the canvas dimensions. For a 4K frame, set width to 3840 and height to 2160 before calling it.
-* `renderer.dispose()` releases the engine's GPU resources. Recreate it after context loss.
+* `renderer.dispose()` releases the engine's GPU resources. Recreate it after context or device loss.
 
 ## Time and inspection
 
@@ -85,7 +85,7 @@ Set `pass: 2, slice: 0.44` for a section through the eroded volume. Warm colours
 
 Pass 5 renders parametric rings from the exact ellipsoid centres and radii emitted by the seed recipe. The assembly control separates the centres and scales the rings before settling them at their original values. Pass 1 shows the smooth union sampled on the coarse grid. Pass 6 projects samples from the 160 × 112 × 160 density texture. These three views show the construction space before advection. Pass 2 adds motion and fine erosion, with an optional cutaway. In pass 3, lines run along the direction of the sun and are attenuated using the optical depth cache.
 
-After drawing, `renderer.profile()` reads one 256-sample line from the GPU. The returned `lobes` array holds groups of seven floats (centre XYZ, radii XYZ and blend width). Each group of four bytes in `values` encodes distance, density, light transmittance and illuminated mass. Divide bytes by 255, then convert the first channel to kilometres with `(x − 0.5) × 1.68`. The sample axis is X for the construction views and the incident light direction for the shading views. Samples describe the stored fields, before camera-dependent detail. Copy the array if you need to retain it. GPU readback can stall drawing, so the studio only requests a profile when the inspector is open.
+After drawing, `renderer.profile()` reads one 256-sample line from the GPU. The returned `lobes` array holds groups of seven floats (centre XYZ, radii XYZ and blend width). Each group of four bytes in `values` encodes distance, density, light transmittance and illuminated mass. Divide bytes by 255, then convert the first channel to kilometres with `(x − 0.5) × 1.68`. The sample axis is X for the construction views and the incident light direction for the shading views. Samples describe the stored fields, before camera-dependent detail. Copy the array if you need to retain it. With WebGPU, `profile()` returns a promise of the same object. GPU readback can stall drawing, so the studio only requests a profile when the inspector is open.
 
 ## How the light is built
 

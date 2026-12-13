@@ -11,6 +11,8 @@ export function generator(seed) {
 }
 
 export const grid=[112,80,112];
+// The GPU carves and lights finer volumes from the scaffold.
+export const shapeSize=[160,112,160],lightSize=[96,72,96];
 // Splat ellipsoidal distance fields into a coarse scaffold once per seed.
 // The edge width is expressed in km so that tiny lobes can break into mist.
 function scaffold({span,center}){
