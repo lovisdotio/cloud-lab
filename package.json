@@ -2,6 +2,7 @@
   "name": "cloud-lab",
   "version": "1.0.0",
   "description": "Procedural volumetric clouds for WebGL 2",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "exports": "./engine/index.mjs",
