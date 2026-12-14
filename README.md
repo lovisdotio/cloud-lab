@@ -8,6 +8,8 @@ A real-time volumetric cloud renderer for WebGL 2. Fly through a seeded formatio
 
 **Eight cloud families × seven lighting rigs.** The form is independent of the light. Change from a silver backlight to moonlight without losing the seed, camera or phase of the wind.
 
+**Clouds move even with a fixed camera.** Pass time in seconds to `renderer.draw` and tune [`wind`, `shear`, `lift` and `swirl`](engine/README.md#inputs) to shape the motion.
+
 ## Use the renderer
 
 Copy [engine](engine/) into a static site. Serve the directory over HTTP and keep the GLSL and noise volume next to the JavaScript modules. No build step or runtime package dependencies.
@@ -59,4 +61,4 @@ The density texture is warped by erosion and motion, so its values cannot bound 
 * [Bouthors et al., Interactive Multiple Anisotropic Scattering in Clouds (2008)](https://www-evasion.imag.fr/Publications/2008/BNMBC08/clouds.pdf) studies the contribution of different scattering orders. Cloud Lab approximates these contributions with a few attenuation terms and a 3D lighting cache.
 * [Wrenninge, Art-Directable Multiple Volumetric Scattering (2015)](https://history.siggraph.org/wp-content/uploads/2022/10/2015-Talks-Wrenninge_Art-Directable-Multiple-Volumetric-Scattering.pdf) describes how scaled optical depths affect cloud contrast. See `scatter` in [trace.glsl](engine/trace.glsl) for this renderer's real-time approximation.
 
-Cloud Lab is built by [Lovis Odin](https://github.com/lovisdotio).
+Cloud Lab is built by [Lovis Odin](https://github.com/lovisdotio) and released under the [MIT License](LICENSE).
