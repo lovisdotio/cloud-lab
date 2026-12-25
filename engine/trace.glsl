@@ -52,20 +52,36 @@ float forwardPhase(float mu,float g){
   float d=1.+g*g-2.*g*mu;
   return (1.-g*g)/(d*sqrt(d));
 }
-vec3 scatter(vec3 p,float mu,float k,float phase){
+// Where the light samples sit towards the sun and the length each stands for,
+// in km. Together with the first 10 m they reach 800 m, then the cache follows.
+const vec2 SHADOW[5]=vec2[5](vec2(.032,.045),vec2(.092,.075),vec2(.195,.13),vec2(.365,.21),vec2(.635,.33));
+vec3 scatter(vec3 p,float mu,float k,float phase,float T){
   vec3 uv=coord(p);
   // The sun as seen from inside the turned and sheared volume.
   vec3 toSun=(carry(release(p)+.205*sun)-p)/.205;
   vec3 dir=toSun/span;
-  // Resolve the first two hundred metres at the actual erosion frequency.
-  vec3 nearP=p+.035*toSun;
-  float d=textureLod(field,coord(nearP),0.).r-.5;
-  if(quality>0&&abs(d)<.28)d=boundary(nearP,d,false);
-  float k1=mask(d);
-  float k2=textureLod(field,uv+.128*dir,0.).g;
-  vec4 cache=textureLod(lighting,uv+.205*dir,0.);
-  float tau=(.014*k+.063*k1+.128*k2)*extinction
-            +(1./max(.022,cache.r)-1.)/.24;
+  float depth,reach;
+  if(quality>0&&T>.35){
+    // The cache has neither the resolution nor the erosion for the shadows that
+    // lobes cast on each other. Resolve those where the eye can see them.
+    depth=.01*k;
+    reach=.8;
+    for(int i=0;i<5;++i){
+      vec3 q=p+SHADOW[i].x*toSun;
+      float d=textureLod(field,coord(q),0.).r-.5;
+      if(abs(d)<.28)d=boundary(q,d,false);
+      depth+=SHADOW[i].y*mask(d);
+    }
+  }else{
+    // Behind most of the cloud, one eroded sample and the field are enough.
+    vec3 q=p+.035*toSun;
+    float d=textureLod(field,coord(q),0.).r-.5;
+    if(quality>0&&abs(d)<.28)d=boundary(q,d,false);
+    depth=.014*k+.063*mask(d)+.128*textureLod(field,uv+.128*dir,0.).g;
+    reach=.205;
+  }
+  vec4 cache=textureLod(lighting,uv+reach*dir,0.);
+  float tau=depth*extinction+(1./max(.022,cache.r)-1.)/.24;
   float h=sat((p.y+.22)/(origin.y*2.2));
   vec4 aperture=textureLod(lighting,uv,0.);
   float openSky=aperture.g;
@@ -151,7 +167,7 @@ vec3 integrate(vec3 rd,float mu,float jitter,vec3 background,vec3 air,out float 
       float eroded=d<.39?boundary(p,d,quality>0):d;
       float k=mask(eroded);
       if(k<=.0002)continue;
-      vec3 light=scatter(p,mu,k,phase);
+      vec3 light=scatter(p,mu,k,phase,T);
       // Resolve depth inside saturated fog with a short near-field fade.
       // It keeps eddies visible while flying a few metres from a dense lobe.
       float local=k;
