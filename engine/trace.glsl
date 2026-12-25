@@ -1,5 +1,6 @@
 uniform vec2 resolution,angles,subpixel;
 uniform vec3 eye, zenith,horizon,below,direct,sky,bounce;
+uniform float detail; // height in pixels of the finished image
 uniform float fov, scattering, rays, haze, halo, exposure, sequence;
 uniform int quality, diagnostic;
 uniform float reveal, cutPlane, roll;
@@ -127,7 +128,7 @@ vec3 integrate(vec3 rd,float mu,float jitter,vec3 background,vec3 air,out float 
   float t=bounds.x;
   float stepSize=quality==2?.023:quality==1?.045:.062;
   float first=0.,second=0.;
-  float pixel=2.*tan(fov*.5)/resolution.y;
+  float pixel=2.*tan(fov*.5)/detail;
   // Below this the finest erosion cannot reach the surface.
   float clear=-.15*textureStrength()*min(1.48,erosion*.74)-.016;
   float d=-.5;

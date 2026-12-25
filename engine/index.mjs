@@ -183,7 +183,7 @@ export async function createCloudRenderer(canvas){
 
   let lobes,measureState,points;
   let formKey='',fieldKey='',lightKey='',previous='',offset,sequence=0,size='',last;
-  function draw(options={},camera,time=0,{quality=1,accumulate=true,history=.88}={}){
+  function draw(options={},camera,time=0,{quality=1,accumulate=true,history=.88,scale}={}){
     const s=scene(options);
     const {cloud,seed,erosion,density,elevation,bearing,wind,scattering,rays,haze,exposure}=s;
     const {span,center,extinction,kind}=clouds[cloud];
@@ -241,16 +241,23 @@ export async function createCloudRenderer(canvas){
     const id=[lightID,s.lighting,s.pass?viewID:'',scattering,rays,haze,exposure,s.shear,s.lift,s.swirl,s.pass,s.reveal,s.slice,s.assembly,res,quality].join();
     if(id!==previous||!accumulate||s.pass>=5)sequence=0;
     previous=id;
+    // Trace fewer pixels and let the history rebuild the rest. That takes a
+    // float history, and the inspection views have nothing to rebuild from.
+    // Unless told otherwise, start a new history from a complete frame.
+    const wanted=scale??(quality<2&&sequence?.67:1);
+    const part=deep&&!s.pass?Math.min(1,Math.max(.25,wanted)):1;
+    const small=[w,h].map(x=>Math.max(1,Math.round(x*part)));
     const write=targets[sequence%2],read=targets[1-sequence%2];
-    gl.viewport(0,0,w,h);
+    gl.viewport(0,0,...small);
     gl.bindFramebuffer(F,traced.fb);
     const phase=(sequence*.61803398875)%1;
     const subpixel=[(sequence*.754877666+.5)%1-.5,(sequence*.56984029+.5)%1-.5];
-    integrate({...lamp,...common,resolution:[w,h],...view,
+    integrate({...lamp,...common,resolution:small,detail:h,...view,
       subpixel,
       sequence:phase,quality,diagnostic:s.pass,reveal:s.reveal,cutPlane:s.slice,
       scattering,rays,haze:haze*lamp.mist,exposure});
     triangle();
+    gl.viewport(0,0,w,h);
     bind(4,T,read.tex);
     bind(5,T,traced.tex);
     bind(6,T,traced.extra);
@@ -258,7 +265,7 @@ export async function createCloudRenderer(canvas){
     gl.bindFramebuffer(F,write.fb);
     const before=sequence?last:{...view,seconds};
     const limit=Math.min(history,.9999);
-    accumulateFrame({...common,...view,current:5,depthTex:6,countTex:7,resolution:[w,h],
+    accumulateFrame({...common,...view,current:5,depthTex:6,countTex:7,resolution:[w,h],traced:small,
       lastEye:before.eye,lastAngles:before.angles,lastFov:before.fov,lastRoll:before.roll,
       lastSeconds:before.seconds,subpixel,sequence:phase,limit,restart:sequence?0:1,
       frozen:before.viewID===viewID&&before.seconds===seconds?1:0});

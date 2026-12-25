@@ -1,7 +1,7 @@
 // Temporal accumulation. Follow each pixel back to where its cloud was in the
 // previous frame, through both the camera and the motion of the volume.
 uniform sampler2D current, depthTex, history, countTex;
-uniform vec2 resolution, subpixel, angles, lastAngles;
+uniform vec2 resolution, traced, subpixel, angles, lastAngles;
 uniform vec3 eye, lastEye;
 uniform float fov, lastFov, roll, lastRoll, lastSeconds, sequence, limit;
 uniform int restart, frozen;
@@ -47,23 +47,29 @@ vec4 sharpHistory(vec2 position){
         +(textureLod(history,vec2(a.x,c.y),0.)*w0.x+textureLod(history,vec2(b.x,c.y),0.)*w12.x+textureLod(history,vec2(c.x,c.y),0.)*w3.x)*w3.y;
 }
 void main(){
-  ivec2 at=ivec2(gl_FragCoord.xy),top=ivec2(resolution)-1;
-  vec4 now=texelFetch(current,at,0),old=now;
-  float n=0.;
-  if(restart==0&&frozen==1){
+  // The traced image can be smaller than this one. Rays land in a different
+  // place each frame, so that history fills in the pixels between them.
+  bool full=traced==resolution;
+  vec2 ratio=resolution/traced;
+  ivec2 at=ivec2(gl_FragCoord.xy),cell=ivec2(gl_FragCoord.xy/ratio),top=ivec2(traced)-1;
+  vec4 now=texelFetch(current,cell,0),old=now;
+  float n=0.,gain=1.;
+  bool settled=restart==0&&frozen==1;
+  if(settled){
     // Nothing moved. Average without limits, as a still needs.
     old=texelFetch(history,at,0);
     n=texelFetch(countTex,at,0).r*COUNT;
-  }else if(restart==0){
+  }
+  if(!full||restart==0&&!settled){
     vec4 mean=vec4(0.),square=vec4(0.),near=vec4(0.);
     float weight=0.;
     vec2 code=vec2(1.);
     for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){
-      ivec2 p=clamp(at+ivec2(x,y),ivec2(0),top);
+      ivec2 p=clamp(cell+ivec2(x,y),ivec2(0),top);
       vec4 c=texelFetch(current,p,0);
       mean+=c;square+=c*c;
       // Rays do not pass through pixel centres. Weigh them by distance.
-      vec2 r=vec2(x,y)+subpixel;
+      vec2 r=(vec2(cell+ivec2(x,y))+.5+subpixel)*ratio-gl_FragCoord.xy;
       float w=exp(-2.29*dot(r,r));
       near+=w*c;weight+=w;
       // An edge pixel moves with the nearest cloud beside it.
@@ -72,30 +78,34 @@ void main(){
     }
     mean/=9.;
     now=near/weight;
-    vec4 spread=sqrt(max(square/9.-mean*mean,0.))*.7+.004;
-    vec2 position=previous(code.x);
-    if(all(greaterThanEqual(position,vec2(.5)))&&all(lessThanEqual(position,resolution-.5))){
-      old=sharpHistory(position);
-      n=min(textureLod(countTex,position/resolution,0.).r*COUNT,8.);
-      // Fog has no single depth. The further its near and far parts drift
-      // apart on screen, the less of the past can be reused.
-      if(code.x<.999)n/=1.+4.*distance(position,previous(code.y));
-      // Pull history into the range of its neighbours. What had to move far
-      // belonged to something else, so trust it less.
-      vec4 offset=(old-mean)/spread;
-      float outside=max(max(abs(offset.r),abs(offset.g)),max(abs(offset.b),abs(offset.a)));
-      if(outside>1.){
-        old=mean+(old-mean)/outside;
-        n*=mix(1.,.4,sat((outside-1.)*.5));
+    // A pixel that no ray came close to has learnt less from this frame.
+    if(!full)gain=clamp(weight,.02,1.);
+    if(restart==0&&!settled){
+      vec4 spread=sqrt(max(square/9.-mean*mean,0.))*.7+.004;
+      vec2 position=previous(code.x);
+      if(all(greaterThanEqual(position,vec2(.5)))&&all(lessThanEqual(position,resolution-.5))){
+        old=sharpHistory(position);
+        n=min(textureLod(countTex,position/resolution,0.).r*COUNT,8.);
+        // Fog has no single depth. The further its near and far parts drift
+        // apart on screen, the less of the past can be reused.
+        if(code.x<.999)n/=1.+4.*distance(position,previous(code.y));
+        // Pull history into the range of its neighbours. What had to move far
+        // belonged to something else, so trust it less.
+        vec4 offset=(old-mean)/spread;
+        float outside=max(max(abs(offset.r),abs(offset.g)),max(abs(offset.b),abs(offset.a)));
+        if(outside>1.){
+          old=mean+(old-mean)/outside;
+          n*=mix(1.,.4,sat((outside-1.)*.5));
+        }
       }
     }
   }
-  float blend=min(limit,n/(n+1.));
+  float kept=min(n,limit/(1.-limit)),blend=kept/(kept+gain);
   frag=mix(now,old,blend);
 #ifndef DEEP
   // Rounding to eight bits needs dither. In a float history it would pile up.
   float jitter=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715)))+sequence);
   frag.rgb+=(jitter-.5)/255.;
 #endif
-  count=(n+1.)/COUNT;
+  count=(n+gain)/COUNT;
 }

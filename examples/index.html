@@ -29,7 +29,7 @@
     let last, time = 0, playing = !matchMedia('(prefers-reduced-motion: reduce)').matches
     function render() {
       rig.seek(time)
-      if (playing) engine.draw(state, rig.view, time, { quality: 0 })
+      if (playing) engine.draw(state, rig.view, time, { quality: 1, scale: .5 })
       else engine.still(state, rig.view, time, 8)
     }
     function resize() {
