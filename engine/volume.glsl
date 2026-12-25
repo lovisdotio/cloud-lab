@@ -18,6 +18,12 @@ float textureStrength(){
 const vec3 UP=vec3(0.,1.,0.);
 float sat(float v){return clamp(v,0.,1.);}
 vec4 noise3(vec3 p){return textureLod(cells,p+offset,0.);}
+// Width of a pixel at the current sample in km. Zero selects full detail.
+float footprint=0.;
+// The noise tile has 96 texels per unit. Drop octaves narrower than a pixel.
+vec4 noiseLod(vec3 p,float frequency){
+  return textureLod(cells,p+offset,log2(max(1.,footprint*frequency*96.)));
+}
 vec3 coord(vec3 p){return (p-origin)/span+.5;}
 vec3 world(vec3 uv){return (uv-.5)*span+origin;}
 // Shear and rotation depend on height alone, so they can be inverted exactly.

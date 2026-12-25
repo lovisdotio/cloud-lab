@@ -57,11 +57,11 @@ float boundary(vec3 p,float d,bool fine){
     p.y-=.24*sin(.75*p.x+.48*p.z+offset.z*4.)+.13*p.x-.019*p.x*p.x;
     p*=vec3(.082,1.73,.62);
   }
-  vec4 a=noise3(p*1.48+scroll);
-  vec4 b=noise3(p*3.84+.047*(a.brg-.5)+scroll*1.72);
+  vec4 a=noiseLod(p*1.48+scroll,1.48);
+  vec4 b=noiseLod(p*3.84+.047*(a.brg-.5)+scroll*1.72,3.84);
   float ripple=.207*cell(a)+.101*(a.r-.5)+.096*cell(b);
   if(fine){
-    vec4 c=noise3(p*9.5+.052*(b.rab-.5)+scroll*2.96);
+    vec4 c=noiseLod(p*9.5+.052*(b.rab-.5)+scroll*2.96,9.5);
     ripple+=.052*cell(c)+.029*(c.r-.5);
   }
   return d+erosion*ripple*textureStrength();
@@ -130,12 +130,14 @@ vec3 integrate(vec3 rd,float mu,float jitter,vec3 background,vec3 air,out float 
   float t=bounds.x;
   float stepSize=quality==2?.023:quality==1?.045:.062;
   float first=0.;
+  float pixel=2.*tan(fov*.5)/resolution.y;
   // At the finest step the longest diagonal takes ~930 intervals.
   // Preserve coverage even for a ray starting inside the volume.
   for(int i=0;i<1024;++i){
     if(t>=bounds.y||T<.004)break;
     float ds=stepSize*(.55+.45*smoothstep(.0,.72,t)+.04*t);
     if(blanket())ds+=max(.0,t-6.)*.019;
+    footprint=t*pixel;
     vec3 p=advect(eye+(t+jitter*ds)*rd);
     float d=textureLod(field,coord(p),0.).r-.5;
     float skirt=.15*textureStrength()*min(1.48,erosion*.74);

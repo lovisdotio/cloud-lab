@@ -126,8 +126,9 @@ export async function createCloudRenderer(canvas){
       gl.texParameteri(target,dim,gl.CLAMP_TO_EDGE);
     return id;
   }
-  texture(0,V,false,true);
+  texture(0,V,true,true);
   gl.texImage3D(V,0,gl.RGBA8,96,96,96,0,gl.RGBA,gl.UNSIGNED_BYTE,cells);
+  gl.generateMipmap(V);
   texture(1,V,false);
   gl.texStorage3D(V,1,gl.R8,...grid);
   function volume(unit,size,format){
