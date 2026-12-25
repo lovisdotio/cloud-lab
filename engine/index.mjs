@@ -184,7 +184,8 @@ export async function createCloudRenderer(canvas){
       formKey=formID;
     }
     const sun=direction(bearing*rad,elevation*rad);
-    const common={span,kind,origin:[0,center,0],offset,sun,extinction:extinction*density,
+    const seconds=time*wind,flow=[s.shear,s.lift,s.swirl];
+    const common={seconds,flow,span,kind,origin:[0,center,0],offset,sun,extinction:extinction*density,
       erosion,cells:0,form:1,field:2,lighting:3,history:4};
     const fieldID=[formID,erosion].join();
     if(fieldID!==fieldKey){
@@ -198,9 +199,13 @@ export async function createCloudRenderer(canvas){
       fieldKey=fieldID;
     }
     const lightID=[fieldKey,elevation,bearing,density].join();
-    if(lightKey!==lightID){
+    // Turning or shearing the volume moves it under the sun. Keep this out of
+    // lightID, which also decides when the temporal history restarts.
+    const turning=kind===6||s.shear||s.swirl?[seconds,s.shear,s.swirl].join():'';
+    const bakeID=lightID+'|'+turning;
+    if(lightKey!==bakeID){
       bakeVolume(light,3,illuminate,common);
-      lightKey=lightID;
+      lightKey=bakeID;
     }
     const res=[w,h].join();
     if(res!==size){
@@ -221,8 +226,8 @@ export async function createCloudRenderer(canvas){
     integrate({...lamp,...common,resolution:[w,h],angles:[yaw,pitch],eye:position,fov:fov*rad,
       subpixel:[(sequence*.754877666+.5)%1-.5,(sequence*.56984029+.5)%1-.5],
       sequence:(sequence*.61803398875)%1,blend:Math.min(history,sequence/(sequence+1)),
-      quality,roll,flow:[s.shear,s.lift,s.swirl],diagnostic:s.pass,reveal:s.reveal,cutPlane:s.slice,
-      seconds:time*wind,scattering,rays,haze:haze*lamp.mist,exposure});
+      quality,roll,diagnostic:s.pass,reveal:s.reveal,cutPlane:s.slice,
+      scattering,rays,haze:haze*lamp.mist,exposure});
     triangle();
     measureState={...common,cutPlane:s.slice,diagnostic:s.pass};
     if(s.pass>=5){

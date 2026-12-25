@@ -6,6 +6,8 @@ uniform sampler3D cells, form, field, lighting;
 uniform vec3 span, origin, offset, sun;
 uniform float extinction, erosion;
 uniform int kind;
+uniform float seconds;
+uniform vec3 flow; // horizontal shear, thermal lift, vorticity
 bool blanket(){return kind==5||kind==7;}
 float textureStrength(){
   if(kind==3)return .132;
@@ -18,6 +20,33 @@ float sat(float v){return clamp(v,0.,1.);}
 vec4 noise3(vec3 p){return textureLod(cells,p+offset,0.);}
 vec3 coord(vec3 p){return (p-origin)/span+.5;}
 vec3 world(vec3 uv){return (uv-.5)*span+origin;}
+// Shear and rotation depend on height alone, so they can be inverted exactly.
+// carry maps world space to the stored volume, release maps back. Light rays
+// are straight in world space and must bend with the volume when it turns.
+float shearAt(float h){
+  float t=seconds*.018;
+  // Open decks can advect indefinitely, isolated towers return.
+  float drift=blanket()?t*1.6:sin(t)*.84;
+  return flow.x*drift*(.1+h*h);
+}
+mat2 spinAt(float h,float y){
+  float spin=flow.z*(kind==6?.74:.23)*sin(seconds*.018*.86)*(.4+.7*h);
+  if(kind==6)spin+=.074*sin(.007*seconds+y*.25);
+  float c=cos(spin),s=sin(spin);
+  return mat2(c,-s,s,c);
+}
+vec3 carry(vec3 p){
+  float h=sat(coord(p).y);
+  p.x-=shearAt(h);
+  p.xz=spinAt(h,p.y)*p.xz;
+  return p;
+}
+vec3 release(vec3 q){
+  float h=sat(coord(q).y);
+  q.xz=q.xz*spinAt(h,q.y);
+  q.x+=shearAt(h);
+  return q;
+}
 float mask(float d){return smoothstep(-.018,.181,d);}
 float cell(vec4 a){return dot(a.gba,vec3(.64,.265,.095))-.485;}
 float macro(vec3 p){

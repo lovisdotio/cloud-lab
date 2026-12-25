@@ -1,10 +1,9 @@
 uniform vec2 resolution,angles,subpixel;
 uniform vec3 eye, zenith,horizon,below,direct,sky,bounce;
-uniform float fov, seconds, scattering, rays, haze, halo, exposure, sequence, blend;
+uniform float fov, scattering, rays, haze, halo, exposure, sequence, blend;
 uniform sampler2D history;
 uniform int quality, diagnostic;
 uniform float reveal, cutPlane, roll;
-uniform vec3 flow; // horizontal shear, thermal lift, vorticity
 
 out vec4 frag;
 
@@ -38,14 +37,9 @@ vec3 skyLight(vec3 ray,float mu,out vec3 air){
 vec3 advect(vec3 p){
   float h=coord(p).y;
   float t=seconds*.018;
-  vec3 q=p;
-  // Sample backwards along a sheared streamline. Open decks can advect
-  // indefinitely, isolated towers taper to zero displacement at the walls.
-  float drift=blanket()?t*1.6:sin(t)*.84;
-  q.x-=flow.x*drift*(.1+h*h);
-  float spin=flow.z*(kind==6?.74:.23)*sin(t*.86)*(.4+.7*h);
-  if(kind==6)spin+=.074*sin(.007*seconds+p.y*.25);
-  q.xz=mat2(cos(spin),-sin(spin),sin(spin),cos(spin))*q.xz;
+  // Sample backwards along a sheared streamline. Displacement tapers to
+  // zero at the walls below.
+  vec3 q=carry(p);
   vec4 w=noise3(q*.126+seconds*vec3(-.0011,-.00053,.00034));
   float billow=sin(t*1.27+.54*q.x+.75*q.z)-sin(.54*q.x+.75*q.z);
   float layer=kind==3?.33:kind==4?-.52:1.;
@@ -79,9 +73,11 @@ float forwardPhase(float mu,float g){
 }
 vec3 scatter(vec3 p,float mu,float k,float phase){
   vec3 uv=coord(p);
-  vec3 dir=sun/span;
+  // The sun as seen from inside the turned and sheared volume.
+  vec3 toSun=(carry(release(p)+.205*sun)-p)/.205;
+  vec3 dir=toSun/span;
   // Resolve the first two hundred metres at the actual erosion frequency.
-  vec3 nearP=p+.035*sun;
+  vec3 nearP=p+.035*toSun;
   float d=textureLod(field,coord(nearP),0.).r-.5;
   if(quality>0&&abs(d)<.28)d=boundary(nearP,d,false);
   float k1=mask(d);

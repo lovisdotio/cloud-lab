@@ -17,30 +17,33 @@ vec4 sampleVolume(vec3 uv){
 float densityAt(vec3 uv,float lod){
   return textureLod(field,uv,lod).g;
 }
+float skyward(vec3 p,float height,float lod){
+  return densityAt(coord(carry(p+UP*height)),lod);
+}
 vec4 sampleVolume(vec3 uv){
   // Exponentially expanding light cone, evaluated even in clear air. Its
   // shadow footprint is later integrated along the line of sight for shafts.
-  vec3 v=uv, dir=sun/span;
-  float tau=0., s=.063;
+  // March in world space and look up the turned, sheared volume.
+  vec3 p=release(world(uv));
+  float tau=0., s=.063, travelled=0.;
   for(int i=0;i<15;++i){
-    tau+=s*densityAt(uv+dir*(.49*s),max(0.,float(i)*.28-.8));
+    tau+=s*densityAt(coord(carry(p+sun*(travelled+.49*s))),max(0.,float(i)*.28-.8));
     if(tau*extinction>85.)break;
-    uv+=dir*s;
+    travelled+=s;
     s*=1.304;
   }
   tau*=extinction;
   // Elevation-dependent ambient occlusion from a widening sky cone.
-  vec3 up=UP/span;
-  float cover=.31*densityAt(v+up*.11,1.)+.30*densityAt(v+up*.32,2.)
-             +.23*densityAt(v+up*.74,3.)+.16*densityAt(v+up*1.54,4.);
+  float cover=.31*skyward(p,.11,1.)+.30*skyward(p,.32,2.)
+             +.23*skyward(p,.74,3.)+.16*skyward(p,1.54,4.);
   float openSky=exp(-3.8*cover);
-  float mass=densityAt(v,1.);
+  float mass=densityAt(uv,1.);
   float reflected=mass*(exp(-.21*tau)*.67+.33*exp(-.047*tau));
   // Side and lower hemisphere visibility keeps the underside modelled
   // when the upper cone is completely blocked by a thick cloud deck.
-  vec3 side=normalize(vec3(sun.x,.001,sun.z))/span;
-  float lower=.26*densityAt(v-up*.12,1.)+.28*densityAt(v-up*.29,2.)
-      +.24*densityAt(v+side*.38-up*.16,2.)+.22*densityAt(v+side*.89-up*.3,3.);
+  vec3 side=normalize(vec3(sun.x,.001,sun.z));
+  float lower=.26*skyward(p,-.12,1.)+.28*skyward(p,-.29,2.)
+      +.24*skyward(p+side*.38,-.16,2.)+.22*skyward(p+side*.89,-.3,3.);
   return vec4(1./(1.+.24*tau),openSky,reflected,exp(-4.15*lower));
 }
 #endif
