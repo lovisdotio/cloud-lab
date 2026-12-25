@@ -227,9 +227,10 @@ export async function createCloudRenderer(canvas){
     gl.viewport(0,0,w,h);
     bind(4,T,read.tex);
     gl.bindFramebuffer(F,write.fb);
+    const blend=Math.min(history,sequence/(sequence+1));
     integrate({...lamp,...common,resolution:[w,h],angles:[yaw,pitch],eye:position,fov:fov*rad,
       subpixel:[(sequence*.754877666+.5)%1-.5,(sequence*.56984029+.5)%1-.5],
-      sequence:(sequence*.61803398875)%1,blend:Math.min(history,sequence/(sequence+1)),
+      sequence:(sequence*.61803398875)%1,blend,
       quality,roll,diagnostic:s.pass,reveal:s.reveal,cutPlane:s.slice,
       scattering,rays,haze:haze*lamp.mist,exposure});
     triangle();
@@ -252,7 +253,11 @@ export async function createCloudRenderer(canvas){
     const edge=Math.min(emitter[0],emitter[1],1-emitter[0],1-emitter[1]);
     const energy=!(s.pass&&s.reveal>=1)&&depth>0?Math.min(1,Math.max(0,edge*8))*rays*haze*lamp.halo:0;
     const shaft=lamp.direct.map(c=>Math.sqrt(c)*energy*1.54);
-    finishFrame({imageTex:4,resolution:[w,h],emitter,shaft,filtering:quality===0?.74:0});
+    // Sharpening amplifies dither. Filter young frames and sharpen settled ones.
+    // The construction views never accumulate and stay sharp.
+    const settled=Math.min(1,(1/(1-blend)-1)/4);
+    const filtering=quality===0?.74:s.pass>=5?0:.74*(1-settled);
+    finishFrame({imageTex:4,resolution:[w,h],emitter,shaft,filtering});
     triangle();
     sequence++;
     return canvas;
