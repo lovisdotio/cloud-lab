@@ -71,11 +71,13 @@ Use `frame(cloud, aspect)` for the authored view, or `orbit(target, distance, ya
 
 ## Render calls
 
-* `renderer.draw(state, camera, seconds, {quality: 1, accumulate: true, history: 0.88})` returns the canvas. Quality 0 favours motion, 1 favours live detail and 2 favours stills. Camera and appearance edits clear the temporal history. Pass `accumulate: false` on a time jump.
+* `renderer.draw(state, camera, seconds, {quality: 1, accumulate: true, history: 0.88, scale: 0.67})` returns the canvas. Quality 0 favours motion, 1 favours live detail and 2 favours stills. Qualities 1 and 2 halve the steps that cross a dense edge and trace eroded shadows over the first 800 m towards the sun. History follows the camera and the motion of the volume, so keep `accumulate` on while either moves. Appearance edits clear it, and so do camera moves in the inspection views. Pass `accumulate: false` on a time jump or a camera cut. `scale` is the fraction of the width and height that is traced, from 0.25 to 1. History rebuilds the full resolution. It defaults to 0.67 at qualities 0 and 1 and to 1 at quality 2, and a restarted history begins with a complete frame. Lower it before lowering quality: quality 1 at 0.5 is cleaner than quality 0 at 1 for a similar cost or less. It can change on any frame. Inspection views and devices without float render targets always trace every pixel.
 * `renderer.still(state, camera, seconds, 8)` resets history and integrates eight jittered passes at the canvas dimensions. For a 4K frame, set width to 3840 and height to 2160 before calling it.
 * `renderer.dispose()` releases the engine's GPU resources. Recreate it after context loss.
 
 ## Time and inspection
+
+Before each frame, except over the two decks, one short pass finds how far every block of 8 × 8 pixels can go before it meets cloud, so rays cross the clear air without sampling it. Qualities 0 and 1 also take longer steps behind dense cloud and stop once two percent of the light is left. Stills keep the short steps. Devices without float render targets skip the first pass and give the same picture.
 
 A scene has no implicit clock. The renderer samples a deformation of the density and lighting coordinates, with secondary erosion moving at three scales. For interactive speed control, keep `wind: 1` and integrate a simulation clock with `seconds += dt * speed`. For a movie, pass `frameIndex / fps` and call `renderer.still(state, camera, seconds, 3)` once per frame.
 
@@ -91,6 +93,6 @@ After drawing, `renderer.profile()` reads one 256-sample line from the GPU. The 
 
 The CPU builds an ellipsoidal distance field per seed. A GPU pass carves its 160 × 112 × 160 density volume. Another pass integrates visibility along the light direction and builds diffuse upper and lower visibility cones in a 96 × 72 × 96 cache. Mip levels of illuminated mass estimate light arriving from neighbouring lobes. The camera pass resolves fine erosion, local shadows and Beer–Lambert transmission. Multiple scattering uses successively broader phase terms and reduced optical depths. A separate integration samples shadows in the air. The lens pass uses the transmittance image for fine shafts, with a soft bloom and grain.
 
-These are real-time approximations. The light cache follows advected geometry and resolves fine motion in the camera pass. A dense core can still become opaque. Wide layers use mirrored tiles with distant haze. The same seed reproduces the same form, with small pixel differences possible across GPU drivers.
+These are real-time approximations. The light cache is rebuilt as shear and swirl turn the cloud, so its lit side stays towards the sun. Fine motion is resolved in the camera pass. A dense core can still become opaque. Wide layers repeat after one span, seamlessly and with distant haze. The same seed reproduces the same form, with small pixel differences possible across GPU drivers.
 
 The optional Node script `node engine/noise.mjs` regenerates `cells.dat` locally.

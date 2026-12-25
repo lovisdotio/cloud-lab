@@ -11,9 +11,16 @@ export function generator(seed) {
 }
 
 export const grid=[112,80,112];
+// Cells covered along one axis. A wrapped range may run past either end.
+function extent(centre,radius,size,wrap){
+  const from=Math.floor(centre-radius),to=Math.ceil(centre+radius)+1;
+  return wrap?[from,to]:[Math.max(0,from),Math.min(size,to)];
+}
 // Splat ellipsoidal distance fields into a coarse scaffold once per seed.
 // The edge width is expressed in km so that tiny lobes can break into mist.
-function scaffold({span,center}){
+function scaffold({span,center,kind}){
+  // Decks repeat along X and Z. A lobe that leaves one side enters the other.
+  const deck=kind===5||kind===7;
   const [nx,ny,nz]=grid;
   const data=new Uint8Array(nx*ny*nz), lobes=[];
   const [sx,sy,sz]=span.map((s,i)=>grid[i]/s);
@@ -23,21 +30,21 @@ function scaffold({span,center}){
     const gain=127.5/.84, rel=1+Math.min(.86,.49/r);
     const cx=x*sx+nx*.5-.5,cy=(y-center)*sy+ny*.5-.5,cz=z*sz+nz*.5-.5;
     const ax=rx*sx,ay=ry*sy,az=rz*sz;
-    const x0=Math.max(0,Math.floor(cx-ax*rel)),x1=Math.min(nx,Math.ceil(cx+ax*rel)+1);
-    const y0=Math.max(0,Math.floor(cy-ay*rel)),y1=Math.min(ny,Math.ceil(cy+ay*rel)+1);
-    const z0=Math.max(0,Math.floor(cz-az*rel)),z1=Math.min(nz,Math.ceil(cz+az*rel)+1);
+    const [x0,x1]=extent(cx,ax*rel,nx,deck);
+    const [y0,y1]=extent(cy,ay*rel,ny,false);
+    const [z0,z1]=extent(cz,az*rel,nz,deck);
     const width=k*gain;
     for(let l=z0;l<z1;l++){
       const dz=((l-cz)/az)**2;
       for(let j=y0;j<y1;j++){
         const d=dz+((j-cy)/ay)**2;
         if(d>rel*rel)continue;
-        let i=(l*ny+j)*nx+x0;
-        for(let m=x0;m<x1;m++,i++){
+        const row=((l+nz)%nz*ny+j)*nx;
+        for(let m=x0;m<x1;m++){
           const dist=(d+((m-cx)/ax)**2);
           if(dist>rel*rel)continue;
           const v=127.5+gain*r*(1-Math.sqrt(dist));
-          const b=data[i];
+          const i=row+(m+nx)%nx,b=data[i];
           const t=Math.max(0,width-Math.abs(b-v));
           data[i]=Math.min(255,Math.max(v,b)+.25*t*t/width+.5);
         }
@@ -153,8 +160,11 @@ function stratocumulus({puff,rand,jitter}){
     const x=i*2.12+jitter(.73);
     const z=j*1.86+.48*Math.sin(x*.92+j*.8)+jitter(.23);
     const r=.66+rand()*.84;
-    puff(x,.83+jitter(.13),z,1.36*r,.54*r,.75*r,.14);
-    puff(x-.63,.94+jitter(.24),z+.16,r,.47*r,.57*r);
+    const y=.83+jitter(.13),top=.94+jitter(.24);
+    // The outer rows would land on those that come round from the other side.
+    if(i===5||Math.abs(j)===6)continue;
+    puff(x,y,z,1.36*r,.54*r,.75*r,.14);
+    puff(x-.63,top,z+.16,r,.47*r,.57*r);
   }
 }
 function supercell({puff,rand,jitter}){

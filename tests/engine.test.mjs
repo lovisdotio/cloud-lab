@@ -105,3 +105,23 @@ test('The inspector sees the primitives used to construct the volume',()=>{
     assert.ok(lobe.slice(3).every(value=>value>0));
   }
 });
+
+test('Cloud decks repeat without a step at the edge of the tile',()=>{
+  const [nx,ny,nz]=grid;
+  for(const id of ['stratocumulus','sea'])for(const seed of [18,7]){
+    const {data}=buildForm(id,seed);
+    // Mean change between two neighbouring slices across X and across Z.
+    const step=(a,b,alongX)=>{
+      let sum=0;
+      for(let y=0;y<ny;y++)for(let i=0;i<nx;i++)
+        sum+=Math.abs(alongX?data[(i*ny+y)*nx+a]-data[(i*ny+y)*nx+b]:data[(a*ny+y)*nx+i]-data[(b*ny+y)*nx+i]);
+      return sum/(nx*ny);
+    };
+    for(const alongX of [true,false]){
+      let largest=0;
+      for(let i=1;i<nx;i++)largest=Math.max(largest,step(i-1,i,alongX));
+      // The edge can fall on the flank of a lobe. A real break is far larger.
+      assert.ok(step(nx-1,0,alongX)<largest*1.5,id+' '+seed);
+    }
+  }
+});

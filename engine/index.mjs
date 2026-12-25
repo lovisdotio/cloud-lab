@@ -7,11 +7,11 @@ const vertex=header+`
 void main(){
   gl_Position=vec4(gl_VertexID==1 ? 3. : -1.,gl_VertexID==2 ? 3. : -1.,0.,1.);
 }`;
-const finish=header+`
+const finish=`
 precision highp float;
-uniform highp sampler2D imageTex;
+uniform highp sampler2D imageTex,countTex;
 uniform vec2 resolution;
-uniform float filtering;
+uniform float filtering,limit;
 uniform vec2 emitter;
 uniform vec3 shaft;
 out vec4 frag;
@@ -49,14 +49,17 @@ vec3 lightShafts(vec2 uv,float noise){
 }
 void main(){
   vec2 uv=gl_FragCoord.xy/resolution;
-  vec3 image=textureLod(imageTex,uv,0.).rgb;
+  vec3 image=min(textureLod(imageTex,uv,0.).rgb,1.);
   vec3 soft=textureLod(imageTex,uv,1.35).rgb;
   vec3 bloom=textureLod(imageTex,uv,3.).rgb*.64+textureLod(imageTex,uv,5.).rgb*.36;
   float grain=fract(52.982*fract(dot(gl_FragCoord.yx,vec2(.06711056,.00583715))))-.5;
   vec3 glow=max(bloom-.57,0.)*.21;
-  if(filtering>0.)image=mix(image,denoise(uv,image),filtering);
+  // Sharpening amplifies dither. Filter young pixels and sharpen settled ones.
+  float age=texelFetch(countTex,ivec2(gl_FragCoord.xy),0).r*COUNT-1.;
+  float soften=filtering*(1.-clamp(min(age,limit)/4.,0.,1.));
+  if(soften>0.)image=mix(image,denoise(uv,image),soften);
   vec3 beams=lightShafts(uv,grain+.5);
-  frag=vec4(image+.33*(1.-filtering)*(image-soft)+(glow+beams)*(1.-image)+grain*.009,1.);
+  frag=vec4(image+.33*(1.-soften)*(image-soft)+(glow+beams)*(1.-image)+grain*.009,1.);
 }`;
 async function source(name){
   const response=await fetch(new URL(name,import.meta.url));
@@ -64,13 +67,29 @@ async function source(name){
   return name.endsWith('.dat')?new Uint8Array(await response.arrayBuffer()):response.text();
 }
 const shapeSize=[160,112,160],lightSize=[96,72,96];
+// How far shear and rotation have moved the volume, counted in quarter cells of
+// the light cache at its widest point. Follows shearAt and spinAt in
+// volume.glsl. Live frames bake light again only when a count changes.
+function turned(kind,span,seconds,[shear,,swirl]){
+  const t=seconds*.018,cell=span[0]/lightSize[0]/4,angle=cell/Math.hypot(span[0]/2,span[2]/2);
+  const drift=kind===5||kind===7?t*1.6:Math.sin(t)*.84;
+  const spin=1.1*swirl*(kind===6?.74:.23)*Math.sin(t*.86);
+  const sway=kind===6?.074*.007*seconds:0;
+  return [shear*drift*1.1/cell,spin/angle,sway/angle].map(Math.round).join()+'|'+[shear,swirl];
+}
 
 // The renderer owns its WebGL2 context. No DOM, input events or animation loop.
 export async function createCloudRenderer(canvas){
   const gl=canvas.getContext('webgl2',{alpha:false,depth:false,antialias:false,
     preserveDrawingBuffer:true,powerPreference:'high-performance'});
   if(!gl)throw Error('Cloud Lab needs WebGL 2. Enable graphics acceleration and reload.');
-  const [shared,bake,trace,cells]=await Promise.all(['volume.glsl','bake.glsl','trace.glsl','cells.dat'].map(source));
+  const [shared,bake,trace,resolve,cells]=await Promise.all(['volume.glsl','bake.glsl','trace.glsl','resolve.glsl','cells.dat'].map(source));
+  // Eight bits round away the small corrections of a long accumulation.
+  const deep=gl.getExtension('EXT_color_buffer_float')||gl.getExtension('EXT_color_buffer_half_float');
+  const history16=deep?[gl.RGBA16F,gl.HALF_FLOAT]:[gl.RGBA8,gl.UNSIGNED_BYTE];
+  // Sample counts need more than eight bits in a long still.
+  const pair16=deep?[gl.RG16F,gl.HALF_FLOAT]:[gl.RG8,gl.UNSIGNED_BYTE];
+  const counted='#define COUNT '+(deep?'1.\n#define DEEP':'255.')+'\n';
   const resources=[];
   function make(type){
     const id=gl['create'+type]();
@@ -110,7 +129,9 @@ export async function createCloudRenderer(canvas){
   const prepare=program(header+'#define BUILD_FIELD\n'+shared+bake,'Structure');
   const illuminate=program(header+shared+bake,'Sunlight');
   const integrate=program(header+shared+trace,'Cloud');
-  const finishFrame=program(finish,'Lens');
+  const scout=program(header+'#define SCOUT\n'+shared+trace,'Scout');
+  const accumulateFrame=program(header+counted+shared+resolve,'History');
+  const finishFrame=program(header+counted+finish,'Lens');
 
   const V=gl.TEXTURE_3D,T=gl.TEXTURE_2D,F=gl.FRAMEBUFFER;
   function bind(unit,target,texture){
@@ -126,8 +147,9 @@ export async function createCloudRenderer(canvas){
       gl.texParameteri(target,dim,gl.CLAMP_TO_EDGE);
     return id;
   }
-  texture(0,V,false,true);
+  texture(0,V,true,true);
   gl.texImage3D(V,0,gl.RGBA8,96,96,96,0,gl.RGBA,gl.UNSIGNED_BYTE,cells);
+  gl.generateMipmap(V);
   texture(1,V,false);
   gl.texStorage3D(V,1,gl.R8,...grid);
   function volume(unit,size,format){
@@ -138,12 +160,19 @@ export async function createCloudRenderer(canvas){
   const field=volume(2,shapeSize,gl.RG8), light=volume(3,lightSize,gl.RGBA8);
   const layers=make('Framebuffer');
   const attachments=[0,1,2,3].map(i=>gl.COLOR_ATTACHMENT0+i);
-  const targets=[0,1].map(()=>{
-    const fb=make('Framebuffer'),tex=texture(4,T,true);
+  // Two histories, then the frame being traced. Each pairs colour with one
+  // more value, the sample count of a history or the depth of a frame.
+  const targets=[true,true,false].map(mips=>{
+    const fb=make('Framebuffer'),tex=texture(4,T,mips),extra=texture(4,T,false);
     gl.bindFramebuffer(F,fb);
     gl.framebufferTexture2D(F,gl.COLOR_ATTACHMENT0,T,tex,0);
-    return {fb,tex};
+    gl.framebufferTexture2D(F,gl.COLOR_ATTACHMENT1,T,extra,0);
+    gl.drawBuffers(attachments.slice(0,2));
+    return {fb,tex,extra,mips};
   });
+  const traced=targets[2];
+  // Distances need a float target. Without one every ray walks its own way.
+  const block=8,scouts=deep?{fb:make('Framebuffer'),tex:texture(8,T,false),size:''}:null;
   gl.bindFramebuffer(F,null);
   gl.disable(gl.DITHER);
   const triangle=()=>gl.drawArrays(gl.TRIANGLES,0,3);
@@ -166,8 +195,8 @@ export async function createCloudRenderer(canvas){
   }
 
   let lobes,measureState,points;
-  let formKey='',fieldKey='',lightKey='',previous='',offset,sequence=0,size='';
-  function draw(options={},camera,time=0,{quality=1,accumulate=true,history=.88}={}){
+  let formKey='',fieldKey='',lightKey='',previous='',offset,sequence=0,size='',last;
+  function draw(options={},camera,time=0,{quality=1,accumulate=true,history=.88,scale}={}){
     const s=scene(options);
     const {cloud,seed,erosion,density,elevation,bearing,wind,scattering,rays,haze,exposure}=s;
     const {span,center,extinction,kind}=clouds[cloud];
@@ -184,13 +213,14 @@ export async function createCloudRenderer(canvas){
       formKey=formID;
     }
     const sun=direction(bearing*rad,elevation*rad);
-    const common={span,kind,origin:[0,center,0],offset,sun,extinction:extinction*density,
+    const seconds=time*wind,flow=[s.shear,s.lift,s.swirl];
+    const common={seconds,flow,span,kind,origin:[0,center,0],offset,sun,extinction:extinction*density,
       erosion,cells:0,form:1,field:2,lighting:3,history:4};
     const fieldID=[formID,erosion].join();
     if(fieldID!==fieldKey){
-      for(const unit of [2,3]){
+      for(const unit of [1,2,3]){
         gl.activeTexture(gl.TEXTURE0+unit);
-        const wrap=(kind===5||kind===7)?gl.MIRRORED_REPEAT:gl.CLAMP_TO_EDGE;
+        const wrap=(kind===5||kind===7)?gl.REPEAT:gl.CLAMP_TO_EDGE;
         gl.texParameteri(V,gl.TEXTURE_WRAP_S,wrap);
         gl.texParameteri(V,gl.TEXTURE_WRAP_R,wrap);
       }
@@ -198,39 +228,96 @@ export async function createCloudRenderer(canvas){
       fieldKey=fieldID;
     }
     const lightID=[fieldKey,elevation,bearing,density].join();
-    if(lightKey!==lightID){
+    // Turning or shearing the volume moves it under the sun. Keep this out of
+    // lightID, which also decides when the temporal history restarts.
+    // A still gets light for its exact moment.
+    const turns=kind===6||s.shear||s.swirl;
+    const turning=!turns?'':quality<2?turned(kind,span,seconds,flow):[seconds,flow].join();
+    const bakeID=lightID+'|'+turning;
+    if(lightKey!==bakeID){
       bakeVolume(light,3,illuminate,common);
-      lightKey=lightID;
+      lightKey=bakeID;
     }
     const res=[w,h].join();
     if(res!==size){
-      for(const {tex} of targets){
+      for(const {tex,extra,mips} of targets){
+        bind(4,T,extra);
+        gl.texImage2D(T,0,pair16[0],w,h,0,gl.RG,pair16[1],null);
         bind(4,T,tex);
-        gl.texImage2D(T,0,gl.RGBA8,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
-        gl.generateMipmap(T);
+        gl.texImage2D(T,0,history16[0],w,h,0,gl.RGBA,history16[1],null);
+        if(mips)gl.generateMipmap(T);
       }
       size=res;
     }
-    const id=[lightID,s.lighting,position,yaw,pitch,fov,scattering,rays,haze,exposure,s.shear,s.lift,s.swirl,s.pass,s.reveal,s.slice,roll,s.assembly,res,quality].join();
+    // The camera is followed from frame to frame. A change of appearance is not,
+    // and the inspection views have no cloud depth to follow.
+    const view={eye:position,angles:[yaw,pitch],fov:fov*rad,roll};
+    const viewID=[position,yaw,pitch,fov,roll].join();
+    const id=[lightID,s.lighting,s.pass?viewID:'',scattering,rays,haze,exposure,s.shear,s.lift,s.swirl,s.pass,s.reveal,s.slice,s.assembly,res,quality].join();
     if(id!==previous||!accumulate||s.pass>=5)sequence=0;
     previous=id;
+    // Trace fewer pixels and let the history rebuild the rest. That takes a
+    // float history, and the inspection views have nothing to rebuild from.
+    // Unless told otherwise, start a new history from a complete frame.
+    const wanted=scale??(quality<2&&sequence?.67:1);
+    const part=deep&&!s.pass?Math.min(1,Math.max(.25,wanted)):1;
+    const small=[w,h].map(x=>Math.max(1,Math.round(x*part)));
     const write=targets[sequence%2],read=targets[1-sequence%2];
+    const phase=(sequence*.61803398875)%1;
+    const subpixel=[(sequence*.754877666+.5)%1-.5,(sequence*.56984029+.5)%1-.5];
+    const shot={...lamp,...common,detail:h,...view,sequence:phase,quality,diagnostic:s.pass,reveal:s.reveal,cutPlane:s.slice,
+      scattering,rays,haze:haze*lamp.mist,exposure};
+    // Rays skim along a deck in long steps, where a block can miss thin cloud
+    // and has little clear air to save.
+    const deck=kind===5||kind===7;
+    const scouted=scouts&&!s.pass&&!deck?1:0;
+    if(scouted){
+      const tiles=small.map(x=>Math.ceil(x/block));
+      bind(8,T,scouts.tex);
+      if(scouts.size!==tiles.join()){
+        gl.texImage2D(T,0,gl.R16F,...tiles,0,gl.RED,gl.HALF_FLOAT,null);
+        gl.texParameteri(T,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+        gl.texParameteri(T,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+        gl.bindFramebuffer(F,scouts.fb);
+        gl.framebufferTexture2D(F,gl.COLOR_ATTACHMENT0,T,scouts.tex,0);
+        scouts.size=tiles.join();
+      }
+      bind(8,T,null);
+      gl.bindFramebuffer(F,scouts.fb);
+      gl.viewport(0,0,...tiles);
+      scout({...shot,resolution:small.map(x=>x/block),subpixel:[0,0]});
+      triangle();
+      bind(8,T,scouts.tex);
+    }
+    gl.viewport(0,0,...small);
+    gl.bindFramebuffer(F,traced.fb);
+    integrate({...shot,resolution:small,subpixel,ahead:8,scouted});
+    triangle();
     gl.viewport(0,0,w,h);
     bind(4,T,read.tex);
+    bind(5,T,traced.tex);
+    bind(6,T,traced.extra);
+    bind(7,T,read.extra);
     gl.bindFramebuffer(F,write.fb);
-    integrate({...lamp,...common,resolution:[w,h],angles:[yaw,pitch],eye:position,fov:fov*rad,
-      subpixel:[(sequence*.754877666+.5)%1-.5,(sequence*.56984029+.5)%1-.5],
-      sequence:(sequence*.61803398875)%1,blend:Math.min(history,sequence/(sequence+1)),
-      quality,roll,flow:[s.shear,s.lift,s.swirl],diagnostic:s.pass,reveal:s.reveal,cutPlane:s.slice,
-      seconds:time*wind,scattering,rays,haze:haze*lamp.mist,exposure});
+    const before=sequence?last:{...view,seconds};
+    const limit=Math.min(history,.9999);
+    accumulateFrame({...common,...view,current:5,depthTex:6,countTex:7,resolution:[w,h],traced:small,
+      lastEye:before.eye,lastAngles:before.angles,lastFov:before.fov,lastRoll:before.roll,
+      lastSeconds:before.seconds,subpixel,sequence:phase,limit,restart:sequence?0:1,
+      frozen:before.viewID===viewID&&before.seconds===seconds?1:0});
+    last={...view,viewID,seconds};
     triangle();
     measureState={...common,cutPlane:s.slice,diagnostic:s.pass};
     if(s.pass>=5){
       points??=makeSamples(gl,make,program,header,shared);
+      // The rings and voxels add to the colour alone.
+      gl.drawBuffers(attachments.slice(0,1));
       points(lobes,{...measureState,eye:position,angles:[yaw,pitch],fov:fov*rad,
         roll,resolution:[w,h],assembly:s.assembly,reveal:s.reveal});
+      gl.drawBuffers(attachments.slice(0,2));
     }
     gl.bindFramebuffer(F,null);
+    bind(7,T,write.extra);
     bind(4,T,write.tex);
     gl.generateMipmap(T);
     const plane=2*Math.tan(fov*rad*.5);
@@ -243,7 +330,9 @@ export async function createCloudRenderer(canvas){
     const edge=Math.min(emitter[0],emitter[1],1-emitter[0],1-emitter[1]);
     const energy=!(s.pass&&s.reveal>=1)&&depth>0?Math.min(1,Math.max(0,edge*8))*rays*haze*lamp.halo:0;
     const shaft=lamp.direct.map(c=>Math.sqrt(c)*energy*1.54);
-    finishFrame({imageTex:4,resolution:[w,h],emitter,shaft,filtering:quality===0?.74:0});
+    // The construction views never accumulate and stay sharp.
+    const filtering=s.pass>=5?0:.74;
+    finishFrame({imageTex:4,countTex:7,limit:limit/(1-limit),resolution:[w,h],emitter,shaft,filtering});
     triangle();
     sequence++;
     return canvas;

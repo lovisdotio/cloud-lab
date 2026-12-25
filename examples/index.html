@@ -29,7 +29,8 @@
     let last, time = 0, playing = !matchMedia('(prefers-reduced-motion: reduce)').matches
     function render() {
       rig.seek(time)
-      engine.draw(state, rig.view, time, { quality: playing ? 0 : 2, accumulate: false })
+      if (playing) engine.draw(state, rig.view, time, { quality: 1, scale: .5 })
+      else engine.still(state, rig.view, time, 8)
     }
     function resize() {
       const scale = Math.min(devicePixelRatio, Math.sqrt(1e6 / (innerWidth*innerHeight)))
