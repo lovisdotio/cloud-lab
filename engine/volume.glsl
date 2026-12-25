@@ -29,30 +29,55 @@ vec3 world(vec3 uv){return (uv-.5)*span+origin;}
 // Shear and rotation depend on height alone, so they can be inverted exactly.
 // carry maps world space to the stored volume, release maps back. Light rays
 // are straight in world space and must bend with the volume when it turns.
-float shearAt(float h){
+float shearAt(float h,float seconds){
   float t=seconds*.018;
   // Open decks can advect indefinitely, isolated towers return.
   float drift=blanket()?t*1.6:sin(t)*.84;
   return flow.x*drift*(.1+h*h);
 }
-mat2 spinAt(float h,float y){
+mat2 spinAt(float h,float y,float seconds){
   float spin=flow.z*(kind==6?.74:.23)*sin(seconds*.018*.86)*(.4+.7*h);
   if(kind==6)spin+=.074*sin(.007*seconds+y*.25);
   float c=cos(spin),s=sin(spin);
   return mat2(c,-s,s,c);
 }
-vec3 carry(vec3 p){
+vec3 carryAt(vec3 p,float seconds){
   float h=sat(coord(p).y);
-  p.x-=shearAt(h);
-  p.xz=spinAt(h,p.y)*p.xz;
+  p.x-=shearAt(h,seconds);
+  p.xz=spinAt(h,p.y,seconds)*p.xz;
   return p;
 }
-vec3 release(vec3 q){
+vec3 releaseAt(vec3 q,float seconds){
   float h=sat(coord(q).y);
-  q.xz=q.xz*spinAt(h,q.y);
-  q.x+=shearAt(h);
+  q.xz=q.xz*spinAt(h,q.y,seconds);
+  q.x+=shearAt(h,seconds);
   return q;
 }
+vec3 carry(vec3 p){return carryAt(p,seconds);}
+vec3 release(vec3 q){return releaseAt(q,seconds);}
+// Keep advection bounded. Eddy phases, condensation and edge peel continue
+// independently at three scales. The density and light cache move together.
+vec3 advectAt(vec3 p,float seconds){
+  float h=coord(p).y;
+  float t=seconds*.018;
+  // Sample backwards along a sheared streamline. Displacement tapers to
+  // zero at the walls below.
+  vec3 q=carryAt(p,seconds);
+  vec4 w=noise3(q*.126+seconds*vec3(-.0011,-.00053,.00034));
+  float billow=sin(t*1.27+.54*q.x+.75*q.z)-sin(.54*q.x+.75*q.z);
+  float layer=kind==3?.33:kind==4?-.52:1.;
+  q.y-=layer*flow.y*(.22*sin(t*1.67)*(.5+w.r)+.142*billow)*smoothstep(.05,.52,h);
+  q+=textureStrength()*(.174+.21*flow.z*sin(.68*t))*(w.rgb-.5);
+  q.x+=.09*sin(.017*seconds+.8*p.y);
+  if(blanket())q.y+=.34*sin(q.x*.43+q.z*.13+seconds*.002);
+  vec3 edge=abs(coord(p)-.5);
+  float wall=blanket()?edge.y:max(max(edge.x,edge.y),edge.z);
+  return mix(q,p,smoothstep(.396,.499,wall));
+}
+vec3 advect(vec3 p){return advectAt(p,seconds);}
+// Distance in km squeezed into 0 to 1, so that it also fits eight bits.
+float depthCode(float d){return d/(d+10.);}
+float depthOf(float code){return 10.*code/max(1e-4,1.-code);}
 float mask(float d){return smoothstep(-.018,.181,d);}
 float cell(vec4 a){return dot(a.gba,vec3(.64,.265,.095))-.485;}
 float macro(vec3 p){

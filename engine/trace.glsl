@@ -1,11 +1,11 @@
 uniform vec2 resolution,angles,subpixel;
 uniform vec3 eye, zenith,horizon,below,direct,sky,bounce;
-uniform float fov, scattering, rays, haze, halo, exposure, sequence, blend;
-uniform sampler2D history;
+uniform float fov, scattering, rays, haze, halo, exposure, sequence;
 uniform int quality, diagnostic;
 uniform float reveal, cutPlane, roll;
 
-out vec4 frag;
+layout(location=0) out vec4 frag;
+layout(location=1) out vec2 depth; // mean and far edge of the visible cloud
 
 // A soft horizon through the entire lower hemisphere. No surface intersection.
 vec3 skyLight(vec3 ray,float mu,out vec3 air){
@@ -32,25 +32,6 @@ vec3 skyLight(vec3 ray,float mu,out vec3 air){
   return color+direct*42.*disk;
 }
 
-// Keep advection bounded. Eddy phases, condensation and edge peel continue
-// independently at three scales. The density and light cache move together.
-vec3 advect(vec3 p){
-  float h=coord(p).y;
-  float t=seconds*.018;
-  // Sample backwards along a sheared streamline. Displacement tapers to
-  // zero at the walls below.
-  vec3 q=carry(p);
-  vec4 w=noise3(q*.126+seconds*vec3(-.0011,-.00053,.00034));
-  float billow=sin(t*1.27+.54*q.x+.75*q.z)-sin(.54*q.x+.75*q.z);
-  float layer=kind==3?.33:kind==4?-.52:1.;
-  q.y-=layer*flow.y*(.22*sin(t*1.67)*(.5+w.r)+.142*billow)*smoothstep(.05,.52,h);
-  q+=textureStrength()*(.174+.21*flow.z*sin(.68*t))*(w.rgb-.5);
-  q.x+=.09*sin(.017*seconds+.8*p.y);
-  if(blanket())q.y+=.34*sin(q.x*.43+q.z*.13+seconds*.002);
-  vec3 edge=abs(coord(p)-.5);
-  float wall=blanket()?edge.y:max(max(edge.x,edge.y),edge.z);
-  return mix(q,p,smoothstep(.396,.499,wall));
-}
 float boundary(vec3 p,float d,bool fine){
   vec3 scroll=seconds*vec3(-.0031,-.0018,.00048);
   if(kind==2){
@@ -117,7 +98,7 @@ vec2 intersect(vec3 p,vec3 rd){
   return vec2(max(0.,max(lo.x,max(lo.y,lo.z))),min(hi.x,min(hi.y,hi.z)));
 }
 
-vec3 integrate(vec3 rd,float mu,float jitter,vec3 background,vec3 air,out float transmittance){
+vec3 integrate(vec3 rd,float mu,float jitter,vec3 background,vec3 air,out float transmittance,out vec2 code){
   vec2 bounds=intersect(eye,rd);
   float limit=max(length(origin-eye)+.54*length(span),1.);
   if(blanket()){
@@ -129,7 +110,7 @@ vec3 integrate(vec3 rd,float mu,float jitter,vec3 background,vec3 air,out float 
   vec3 sum=vec3(0.);
   float t=bounds.x;
   float stepSize=quality==2?.023:quality==1?.045:.062;
-  float first=0.;
+  float first=0.,second=0.;
   float pixel=2.*tan(fov*.5)/resolution.y;
   // At the finest step the longest diagonal takes ~930 intervals.
   // Preserve coverage even for a ray starting inside the volume.
@@ -163,6 +144,7 @@ vec3 integrate(vec3 rd,float mu,float jitter,vec3 background,vec3 air,out float 
       }
       float w=T*(1.-exp(-local*extinction*ds));
       first+=w*t;
+      second+=w*t*t;
       sum+=w*light;
       T-=w;
     }
@@ -170,6 +152,12 @@ vec3 integrate(vec3 rd,float mu,float jitter,vec3 background,vec3 air,out float 
   }
   T*=smoothstep(.004,.008,T);
   transmittance=T;
+  code=vec2(1.);
+  if(T<.98){
+    float mean=first/(1.-T);
+    float deviation=sqrt(max(0.,second/(1.-T)-mean*mean));
+    code=vec2(depthCode(mean),depthCode(mean+deviation));
+  }
   float travel=first+T*limit;
   float fog=1.-exp(-.0062*haze*travel);
   if(blanket())fog=1.-(1.-fog)*(1.-smoothstep(7.,38.,travel));
@@ -311,7 +299,7 @@ vec3 inspectVolume(vec3 rd,float jitter){
   return color;
 }
 
-// Compress the upper stops gently. Encode the history before quantization.
+// Compress the upper stops gently. History is kept in this encoding.
 vec3 film(vec3 x){
   x*=exp2(exposure);
   vec3 v=x*(1.32*x+.159)/(x*(1.32*x+.95)+.224);
@@ -329,6 +317,7 @@ void main(){
   vec3 air;
   vec3 bg=skyLight(rd,mu,air);
   float transmittance=0.;
+  depth=vec2(1.);
   vec3 color;
   float edgeX=gl_FragCoord.x-resolution.x*reveal;
   if(diagnostic>=5&&edgeX<0.){
@@ -336,13 +325,12 @@ void main(){
   }else if(diagnostic>0&&diagnostic<4&&edgeX<0.){
     color=inspectVolume(rd,jitter);
   }else{
-    vec3 rad=integrate(rd,mu,jitter,bg,air,transmittance);
+    vec3 rad=integrate(rd,mu,jitter,bg,air,transmittance,depth);
     vec2 edge=gl_FragCoord.xy/resolution-.5;
     color=film(rad*(1.-.47*dot(edge,edge)));
   }
   if(diagnostic>0&&reveal>0.&&reveal<1.&&abs(edgeX)<1.)color=vec3(1.);
-  vec4 old=textureLod(history,gl_FragCoord.xy/resolution,0.);
   // A float history does not clamp by itself.
   color=clamp(color,0.,1.);
-  frag=mix(vec4(color,transmittance),old,blend)+vec4(vec3((jitter-.5)/255.),0.);
+  frag=vec4(color,transmittance);
 }

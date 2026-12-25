@@ -49,7 +49,8 @@ The renderer owns the canvas context. You own time and the camera. Call `rendere
 | Erosion | Family-specific functions and tileable 3D noise shape a 160 × 112 × 160 volume. |
 | Visibility | A 96 × 72 × 96 cache stores optical depth, upper and lower visibility, and illuminated mass. |
 | Ray march | Local extinction, forward scattering and diffuse light are integrated along the view ray. |
-| Finish | Air shafts, temporal accumulation, tone mapping, bloom and grain. |
+| Accumulation | The previous frame is reprojected through camera and cloud motion, then limited to nearby colours. |
+| Finish | Air shafts, tone mapping, bloom and grain. |
 
 Set `sky.pass = 2` and `sky.slice = 0.45` for a cutaway. Set `sky.pass = 4` and `sky.reveal = 0.5` to compare direct illumination with the final composite. Multiple scattering is approximated by successive orders and filtered light from neighbouring cells. Motion uses a time-varying coordinate field, with no fluid solver.
 
