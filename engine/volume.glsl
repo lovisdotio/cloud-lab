@@ -83,13 +83,19 @@ float cell(vec4 a){return dot(a.gba,vec3(.64,.265,.095))-.485;}
 float macro(vec3 p){
   return (textureLod(form,coord(p),0.).x-.5)*1.68;
 }
+// Decks repeat, so their noise has to come round after one span as well.
+vec3 tiled(vec3 p,float frequency){
+  vec3 k=vec3(frequency);
+  if(blanket())k.xz=round(frequency*span.xz)/span.xz;
+  return p*k;
+}
 float structure(vec3 p){
   float base=macro(p);
   if(base<-.61&&kind!=7&&kind!=6&&kind!=2&&kind!=3)return -.5;
-  vec4 m=noise3(p*.077);
-  vec4 a=noise3(.147*p+.064*(m.brg-.5));
-  vec4 b=noise3(.359*p+.046*(a.rab-.5));
-  vec4 c=noise3(.782*p+.041*(b.rga-.5));
+  vec4 m=noise3(tiled(p,.077));
+  vec4 a=noise3(tiled(p,.147)+.064*(m.brg-.5));
+  vec4 b=noise3(tiled(p,.359)+.046*(a.rab-.5));
+  vec4 c=noise3(tiled(p,.782)+.041*(b.rga-.5));
   if(kind==2){
     float curve=.24*sin(.75*p.x+.48*p.z+offset.z*4.)+.27*sin(p.z*.8);
     vec3 pos=p-vec3(0.,curve+.13*p.x-.019*p.x*p.x,.21*p.x);

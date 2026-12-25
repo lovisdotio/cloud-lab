@@ -205,9 +205,9 @@ export async function createCloudRenderer(canvas){
       erosion,cells:0,form:1,field:2,lighting:3,history:4};
     const fieldID=[formID,erosion].join();
     if(fieldID!==fieldKey){
-      for(const unit of [2,3]){
+      for(const unit of [1,2,3]){
         gl.activeTexture(gl.TEXTURE0+unit);
-        const wrap=(kind===5||kind===7)?gl.MIRRORED_REPEAT:gl.CLAMP_TO_EDGE;
+        const wrap=(kind===5||kind===7)?gl.REPEAT:gl.CLAMP_TO_EDGE;
         gl.texParameteri(V,gl.TEXTURE_WRAP_S,wrap);
         gl.texParameteri(V,gl.TEXTURE_WRAP_R,wrap);
       }

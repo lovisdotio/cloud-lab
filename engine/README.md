@@ -91,6 +91,6 @@ After drawing, `renderer.profile()` reads one 256-sample line from the GPU. The 
 
 The CPU builds an ellipsoidal distance field per seed. A GPU pass carves its 160 × 112 × 160 density volume. Another pass integrates visibility along the light direction and builds diffuse upper and lower visibility cones in a 96 × 72 × 96 cache. Mip levels of illuminated mass estimate light arriving from neighbouring lobes. The camera pass resolves fine erosion, local shadows and Beer–Lambert transmission. Multiple scattering uses successively broader phase terms and reduced optical depths. A separate integration samples shadows in the air. The lens pass uses the transmittance image for fine shafts, with a soft bloom and grain.
 
-These are real-time approximations. The light cache is rebuilt as shear and swirl turn the cloud, so its lit side stays towards the sun. Fine motion is resolved in the camera pass. A dense core can still become opaque. Wide layers use mirrored tiles with distant haze. The same seed reproduces the same form, with small pixel differences possible across GPU drivers.
+These are real-time approximations. The light cache is rebuilt as shear and swirl turn the cloud, so its lit side stays towards the sun. Fine motion is resolved in the camera pass. A dense core can still become opaque. Wide layers repeat after one span, seamlessly and with distant haze. The same seed reproduces the same form, with small pixel differences possible across GPU drivers.
 
 The optional Node script `node engine/noise.mjs` regenerates `cells.dat` locally.
