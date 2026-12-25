@@ -67,6 +67,16 @@ async function source(name){
   return name.endsWith('.dat')?new Uint8Array(await response.arrayBuffer()):response.text();
 }
 const shapeSize=[160,112,160],lightSize=[96,72,96];
+// How far shear and rotation have moved the volume, counted in quarter cells of
+// the light cache at its widest point. Follows shearAt and spinAt in
+// volume.glsl. Live frames bake light again only when a count changes.
+function turned(kind,span,seconds,[shear,,swirl]){
+  const t=seconds*.018,cell=span[0]/lightSize[0]/4,angle=cell/Math.hypot(span[0]/2,span[2]/2);
+  const drift=kind===5||kind===7?t*1.6:Math.sin(t)*.84;
+  const spin=1.1*swirl*(kind===6?.74:.23)*Math.sin(t*.86);
+  const sway=kind===6?.074*.007*seconds:0;
+  return [shear*drift*1.1/cell,spin/angle,sway/angle].map(Math.round).join()+'|'+[shear,swirl];
+}
 
 // The renderer owns its WebGL2 context. No DOM, input events or animation loop.
 export async function createCloudRenderer(canvas){
@@ -220,7 +230,9 @@ export async function createCloudRenderer(canvas){
     const lightID=[fieldKey,elevation,bearing,density].join();
     // Turning or shearing the volume moves it under the sun. Keep this out of
     // lightID, which also decides when the temporal history restarts.
-    const turning=kind===6||s.shear||s.swirl?[seconds,s.shear,s.swirl].join():'';
+    // A still gets light for its exact moment.
+    const turns=kind===6||s.shear||s.swirl;
+    const turning=!turns?'':quality<2?turned(kind,span,seconds,flow):[seconds,flow].join();
     const bakeID=lightID+'|'+turning;
     if(lightKey!==bakeID){
       bakeVolume(light,3,illuminate,common);
