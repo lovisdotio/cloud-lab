@@ -49,7 +49,7 @@ vec3 lightShafts(vec2 uv,float noise){
 }
 void main(){
   vec2 uv=gl_FragCoord.xy/resolution;
-  vec3 image=textureLod(imageTex,uv,0.).rgb;
+  vec3 image=min(textureLod(imageTex,uv,0.).rgb,1.);
   vec3 soft=textureLod(imageTex,uv,1.35).rgb;
   vec3 bloom=textureLod(imageTex,uv,3.).rgb*.64+textureLod(imageTex,uv,5.).rgb*.36;
   float grain=fract(52.982*fract(dot(gl_FragCoord.yx,vec2(.06711056,.00583715))))-.5;
@@ -71,6 +71,9 @@ export async function createCloudRenderer(canvas){
     preserveDrawingBuffer:true,powerPreference:'high-performance'});
   if(!gl)throw Error('Cloud Lab needs WebGL 2. Enable graphics acceleration and reload.');
   const [shared,bake,trace,cells]=await Promise.all(['volume.glsl','bake.glsl','trace.glsl','cells.dat'].map(source));
+  // Eight bits round away the small corrections of a long accumulation.
+  const deep=gl.getExtension('EXT_color_buffer_float')||gl.getExtension('EXT_color_buffer_half_float');
+  const history16=deep?[gl.RGBA16F,gl.HALF_FLOAT]:[gl.RGBA8,gl.UNSIGNED_BYTE];
   const resources=[];
   function make(type){
     const id=gl['create'+type]();
@@ -212,7 +215,7 @@ export async function createCloudRenderer(canvas){
     if(res!==size){
       for(const {tex} of targets){
         bind(4,T,tex);
-        gl.texImage2D(T,0,gl.RGBA8,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+        gl.texImage2D(T,0,history16[0],w,h,0,gl.RGBA,history16[1],null);
         gl.generateMipmap(T);
       }
       size=res;

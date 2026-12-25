@@ -342,5 +342,7 @@ void main(){
   }
   if(diagnostic>0&&reveal>0.&&reveal<1.&&abs(edgeX)<1.)color=vec3(1.);
   vec4 old=textureLod(history,gl_FragCoord.xy/resolution,0.);
+  // A float history does not clamp by itself.
+  color=clamp(color,0.,1.);
   frag=mix(vec4(color,transmittance),old,blend)+vec4(vec3((jitter-.5)/255.),0.);
 }
