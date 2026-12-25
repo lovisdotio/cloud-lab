@@ -112,6 +112,9 @@ vec3 integrate(vec3 rd,float mu,float jitter,vec3 background,vec3 air,out float 
   float stepSize=quality==2?.023:quality==1?.045:.062;
   float first=0.,second=0.;
   float pixel=2.*tan(fov*.5)/resolution.y;
+  // Below this the finest erosion cannot reach the surface.
+  float clear=-.15*textureStrength()*min(1.48,erosion*.74)-.016;
+  float d=-.5;
   // At the finest step the longest diagonal takes ~930 intervals.
   // Preserve coverage even for a ray starting inside the volume.
   for(int i=0;i<1024;++i){
@@ -119,32 +122,49 @@ vec3 integrate(vec3 rd,float mu,float jitter,vec3 background,vec3 air,out float 
     float ds=stepSize*(.55+.45*smoothstep(.0,.72,t)+.04*t);
     if(blanket())ds+=max(.0,t-6.)*.019;
     footprint=t*pixel;
-    vec3 p=advect(eye+(t+jitter*ds)*rd);
-    float d=textureLod(field,coord(p),0.).r-.5;
-    float skirt=.15*textureStrength()*min(1.48,erosion*.74);
-    if(d< -skirt-.016){
-      // After erosion and advection d is not a safe distance. Skipping
-      // ahead can cross a thin wisp and shift every subsequent sample.
-      t+=ds;
-      continue;
+    // One step can absorb most of the light. Halve those that may hold an
+    // edge, as far as the field can change within about one step.
+    float margin=1.5*ds;
+    bool split=quality>0&&extinction*ds>.3;
+    int parts=1;
+    vec3 p;
+    if(split&&d>clear-margin&&d<.2+margin)parts=2;
+    else{
+      p=advect(eye+(t+jitter*ds)*rd);
+      d=textureLod(field,coord(p),0.).r-.5;
+      if(d<clear-margin){
+        // After erosion and advection d is not a safe distance. Skipping
+        // ahead can cross a thin wisp and shift every subsequent sample.
+        t+=ds;
+        continue;
+      }
+      if(split&&d<.2+margin)parts=2;
     }
-    if(d<.39)d=boundary(p,d,quality>0);
-    float k=mask(d);
-    if(k>.0002){
+    float dt=ds/float(parts);
+    for(int j=0;j<parts;++j){
+      float at=t+(float(j)+jitter)*dt;
+      if(parts>1){
+        p=advect(eye+at*rd);
+        d=textureLod(field,coord(p),0.).r-.5;
+      }
+      if(d<clear)continue;
+      float eroded=d<.39?boundary(p,d,quality>0):d;
+      float k=mask(eroded);
+      if(k<=.0002)continue;
       vec3 light=scatter(p,mu,k,phase);
       // Resolve depth inside saturated fog with a short near-field fade.
       // It keeps eddies visible while flying a few metres from a dense lobe.
       float local=k;
-      if(t<1.4){
+      if(at<1.4){
         vec4 eddy=noise3(p*.93-seconds*.001);
         float wet=smoothstep(.12,.84,.62*eddy.r+.38*eddy.b);
-        float nearFade=smoothstep(.16,1.4,t);
+        float nearFade=smoothstep(.16,1.4,at);
         local*=mix(.024+.14*wet,1.,nearFade);
         light*=mix(.54+wet*.87,1.,nearFade);
       }
-      float w=T*(1.-exp(-local*extinction*ds));
-      first+=w*t;
-      second+=w*t*t;
+      float w=T*(1.-exp(-local*extinction*dt));
+      first+=w*at;
+      second+=w*at*at;
       sum+=w*light;
       T-=w;
     }
