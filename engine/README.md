@@ -77,6 +77,8 @@ Use `frame(cloud, aspect)` for the authored view, or `orbit(target, distance, ya
 
 ## Time and inspection
 
+Before each frame, except over the two decks, one short pass finds how far every block of 8 × 8 pixels can go before it meets cloud, so rays cross the clear air without sampling it. Qualities 0 and 1 also take longer steps behind dense cloud and stop once two percent of the light is left. Stills keep the short steps. Devices without float render targets skip the first pass and give the same picture.
+
 A scene has no implicit clock. The renderer samples a deformation of the density and lighting coordinates, with secondary erosion moving at three scales. For interactive speed control, keep `wind: 1` and integrate a simulation clock with `seconds += dt * speed`. For a movie, pass `frameIndex / fps` and call `renderer.still(state, camera, seconds, 3)` once per frame.
 
 Set `pass: 2, slice: 0.44` for a section through the eroded volume. Warm colours mark the intersection, blue shows mass beyond it. Pass 1 contours the coarse distance field. The grid is drawn in world space. Pass 3 maps cached optical thickness to colour. Pass 4 removes the multiple-scattering and fill terms. Set `reveal: 0.5` to compare the selected pass on the left with the complete image on the right.

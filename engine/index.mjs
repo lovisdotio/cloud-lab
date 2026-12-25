@@ -119,6 +119,7 @@ export async function createCloudRenderer(canvas){
   const prepare=program(header+'#define BUILD_FIELD\n'+shared+bake,'Structure');
   const illuminate=program(header+shared+bake,'Sunlight');
   const integrate=program(header+shared+trace,'Cloud');
+  const scout=program(header+'#define SCOUT\n'+shared+trace,'Scout');
   const accumulateFrame=program(header+counted+shared+resolve,'History');
   const finishFrame=program(header+counted+finish,'Lens');
 
@@ -160,6 +161,8 @@ export async function createCloudRenderer(canvas){
     return {fb,tex,extra,mips};
   });
   const traced=targets[2];
+  // Distances need a float target. Without one every ray walks its own way.
+  const block=8,scouts=deep?{fb:make('Framebuffer'),tex:texture(8,T,false),size:''}:null;
   gl.bindFramebuffer(F,null);
   gl.disable(gl.DITHER);
   const triangle=()=>gl.drawArrays(gl.TRIANGLES,0,3);
@@ -248,14 +251,35 @@ export async function createCloudRenderer(canvas){
     const part=deep&&!s.pass?Math.min(1,Math.max(.25,wanted)):1;
     const small=[w,h].map(x=>Math.max(1,Math.round(x*part)));
     const write=targets[sequence%2],read=targets[1-sequence%2];
-    gl.viewport(0,0,...small);
-    gl.bindFramebuffer(F,traced.fb);
     const phase=(sequence*.61803398875)%1;
     const subpixel=[(sequence*.754877666+.5)%1-.5,(sequence*.56984029+.5)%1-.5];
-    integrate({...lamp,...common,resolution:small,detail:h,...view,
-      subpixel,
-      sequence:phase,quality,diagnostic:s.pass,reveal:s.reveal,cutPlane:s.slice,
-      scattering,rays,haze:haze*lamp.mist,exposure});
+    const shot={...lamp,...common,detail:h,...view,sequence:phase,quality,diagnostic:s.pass,reveal:s.reveal,cutPlane:s.slice,
+      scattering,rays,haze:haze*lamp.mist,exposure};
+    // Rays skim along a deck in long steps, where a block can miss thin cloud
+    // and has little clear air to save.
+    const deck=kind===5||kind===7;
+    const scouted=scouts&&!s.pass&&!deck?1:0;
+    if(scouted){
+      const tiles=small.map(x=>Math.ceil(x/block));
+      bind(8,T,scouts.tex);
+      if(scouts.size!==tiles.join()){
+        gl.texImage2D(T,0,gl.R16F,...tiles,0,gl.RED,gl.HALF_FLOAT,null);
+        gl.texParameteri(T,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+        gl.texParameteri(T,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+        gl.bindFramebuffer(F,scouts.fb);
+        gl.framebufferTexture2D(F,gl.COLOR_ATTACHMENT0,T,scouts.tex,0);
+        scouts.size=tiles.join();
+      }
+      bind(8,T,null);
+      gl.bindFramebuffer(F,scouts.fb);
+      gl.viewport(0,0,...tiles);
+      scout({...shot,resolution:small.map(x=>x/block),subpixel:[0,0]});
+      triangle();
+      bind(8,T,scouts.tex);
+    }
+    gl.viewport(0,0,...small);
+    gl.bindFramebuffer(F,traced.fb);
+    integrate({...shot,resolution:small,subpixel,ahead:8,scouted});
     triangle();
     gl.viewport(0,0,w,h);
     bind(4,T,read.tex);
