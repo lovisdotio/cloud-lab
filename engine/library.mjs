@@ -1,12 +1,16 @@
 // All distances are in kilometres. Camera angles are radians, artist controls degrees.
+// droplets: how much denser the cloud is for sunlight inside it than for the eye.
+// Towering cumulus holds around 100 mean free paths a km, which gives it relief,
+// while the drawn edges stay as soft as they were. Without it the cloud keeps the
+// estimated light: cirrus is too thin and decks have no stored shape.
 export const clouds = {
-  cumulus: {kind:0, name:'Cumulus', span:[11.6, 7.5, 11.6], center:2, focus:[.17,1.94,0], distance:9.27, pitch:.035, fov:40.5, extinction:36},
-  cumulonimbus: {kind:1, name:'Cumulonimbus', span:[21,14,17], center:5, focus:[-.35,5.18,0], distance:20, pitch:.025, fov:40, extinction:24},
+  cumulus: {kind:0, name:'Cumulus', span:[11.6, 7.5, 11.6], center:2, focus:[.17,1.94,0], distance:9.27, pitch:.035, fov:40.5, extinction:36, droplets:3.5},
+  cumulonimbus: {kind:1, name:'Cumulonimbus', span:[21,14,17], center:5, focus:[-.35,5.18,0], distance:20, pitch:.025, fov:40, extinction:24, droplets:4},
   cirrus: {kind:2, name:'Cirrus', span:[24,9,17], center:3, focus:[0,2.86,0], distance:13.1, pitch:.25, fov:42, extinction:2.25},
-  lenticular: {kind:3, name:'Lenticular', span:[16,8,12], center:2, focus:[0,2.12,0], distance:11.5, pitch:.16, fov:36, extinction:19},
-  mammatus: {kind:4, name:'Mammatus', span:[21,9,21], center:2.2, focus:[0,2.13,-1.97], distance:6.45, pitch:.48, fov:59, extinction:19},
+  lenticular: {kind:3, name:'Lenticular', span:[16,8,12], center:2, focus:[0,2.12,0], distance:11.5, pitch:.16, fov:36, extinction:19, droplets:2},
+  mammatus: {kind:4, name:'Mammatus', span:[21,9,21], center:2.2, focus:[0,2.13,-1.97], distance:6.45, pitch:.48, fov:59, extinction:19, droplets:2.5},
   stratocumulus: {kind:5, name:'Stratocumulus', span:[21,6,21], center:1.1, focus:[0,1.25,0], distance:7.6, pitch:-.39, fov:51, extinction:20},
-  supercell: {kind:6, name:'Supercell', span:[23,12,21], center:3.3, focus:[0,3.85,0], distance:17.1, pitch:.079, fov:42, extinction:27},
+  supercell: {kind:6, name:'Supercell', span:[23,12,21], center:3.3, focus:[0,3.85,0], distance:17.1, pitch:.079, fov:42, extinction:27, droplets:4},
   sea: {kind:7, name:'Sea of clouds', span:[24,7,24], center:1.3, focus:[0,1.94,0], distance:6.9, pitch:-.17, fov:50, extinction:21}
 };
 
@@ -37,7 +41,7 @@ export const lighting = {
 };
 export const defaults = Object.freeze({
   cloud:'cumulus', lighting:'gold', seed:18, density:1, erosion:1.38, wind:1,
-  scattering:1, rays:1, exposure:0, haze:1,
+  scattering:1, rays:1, exposure:0, haze:1, stored:false, simulate:true, relief:1,
   shear:.36, lift:.55, swirl:.32, pass:0, reveal:1, slice:0, assembly:1
 });
 function angles(id){

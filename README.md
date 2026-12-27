@@ -38,6 +38,7 @@ The renderer owns the canvas context. You own time and the camera. Call `rendere
 
 * [Renderer reference](engine/README.md) covers units, parameters, integration, resource ownership and limitations.
 * [Flight example](examples/index.html) shows one way to put the camera inside the cloud. From the repository root run `python3 -m http.server 8765 --bind 127.0.0.1` and open http://127.0.0.1:8765/examples/ .
+* [Orbit example](examples/orbit.html) turns and zooms around a cloud that keeps its shape, with [`renderer.glide`](engine/README.md#a-free-camera-around-a-still-cloud).
 * [Motion presets](examples/experiences.mjs) pair six formations and lights with camera paths and airflow.
 * Run `node --test tests/*.test.mjs` for the deterministic geometry and camera tests. Open [the WebGL stability test](tests/stability.html) via HTTP to check light variation across ten frames of a moving backlit wisp.
 

@@ -66,14 +66,31 @@ Object.assign(state, {lighting: 'silver', bearing, elevation});
 | rays | 0 … 3 | Volumetric and fine shaft intensity |
 | haze | 0 … 2.5 | Atmospheric depth |
 | exposure | −2.5 … 2.5 | Stops |
+| stored | true or false | Keep the shape and its light in volumes and ignore the wind. `glide` turns it on. |
+| simulate | true or false | Simulate the light of a stored cloud. False keeps the estimate that moving clouds use. |
+| relief | 0 … 1 | Darken the creases of simulated shade. 0 is the plain simulation. |
 
 Use `frame(cloud, aspect)` for the authored view, or `orbit(target, distance, yaw, pitch, fov)` for a custom camera. A camera is a plain object with `position: [x,y,z]` in kilometres, `yaw`, `pitch` and optional `roll` in radians, and `fov` in vertical degrees. Y is up. The camera looks along +Z at zero rotation. Each cloud exposes its centre of interest in `clouds[id].focus`.
 
 ## Render calls
 
 * `renderer.draw(state, camera, seconds, {quality: 1, accumulate: true, history: 0.88, scale: 0.67})` returns the canvas. Quality 0 favours motion, 1 favours live detail and 2 favours stills. Qualities 1 and 2 halve the steps that cross a dense edge and trace eroded shadows over the first 800 m towards the sun. History follows the camera and the motion of the volume, so keep `accumulate` on while either moves. Appearance edits clear it, and so do camera moves in the inspection views. Pass `accumulate: false` on a time jump or a camera cut. `scale` is the fraction of the width and height that is traced, from 0.25 to 1. History rebuilds the full resolution. It defaults to 0.67 at qualities 0 and 1 and to 1 at quality 2, and a restarted history begins with a complete frame. Lower it before lowering quality: quality 1 at 0.5 is cleaner than quality 0 at 1 for a similar cost or less. It can change on any frame. Inspection views and devices without float render targets always trace every pixel.
+* `renderer.glide(state, camera, seconds, {every: 16})` draws a cloud that keeps its shape, for a camera that orbits, turns and zooms freely. See below.
 * `renderer.still(state, camera, seconds, 8)` resets history and integrates eight jittered passes at the canvas dimensions. For a 4K frame, set width to 3840 and height to 2160 before calling it.
 * `renderer.dispose()` releases the engine's GPU resources. Recreate it after context loss.
+
+## A free camera around a still cloud
+
+Call `renderer.glide(state, camera, seconds)` once per displayed frame, with seconds from any steady clock. It uses that clock to predict the camera. The wind is ignored.
+
+The first call stores the eroded shape and simulates its light: random paths from every cell of the cloud, from the sun and the sky, through droplets that scatter mostly forwards. That pauses for a moment and then refines for about a second. Changing the cloud, density, erosion or the angles of the light starts it again, so use `draw` while the sun moves. A change of colour or exposure does not.
+
+After that a frame mostly moves finished pictures to where the camera is. `every` is the largest number of frames one picture is prepared over. The renderer shortens it when the view changes quickly, and draws a frame whole when the camera goes where no picture reaches. A resting camera gets one finished still, and then calls return without any work.
+
+* It needs a few hundred megabytes of graphics memory, about 640 for a cumulus. If there is too little, the cloud keeps the estimated light, or is traced as usual.
+* Cirrus is stored but keeps the estimated light. The two decks, inspection views and devices without float render targets fall back to `draw`.
+* Set `stored: true` to get the same cloud from `draw` and `still`.
+* `relief` is a choice of look. Droplets absorb almost nothing, so real shade is flatter than most people expect.
 
 ## Time and inspection
 

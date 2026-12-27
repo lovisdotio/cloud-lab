@@ -3,10 +3,24 @@ uniform vec3 eye, zenith,horizon,below,direct,sky,bounce;
 uniform float detail; // height in pixels of the finished image
 uniform float fov, scattering, rays, haze, halo, exposure, sequence;
 uniform int quality, diagnostic;
+uniform float margin; // how much wider than the finished image this one is
 uniform float reveal, cutPlane, roll;
 
+#ifdef SOLID
+layout(location=0) out vec4 o0;layout(location=1) out vec4 o1;layout(location=2) out vec4 o2;layout(location=3) out vec4 o3;
+vec4 frag;vec2 depth;
+uniform vec3 texel;
+uniform float slice;
+uniform sampler2D ahead;
+#ifndef DENSE
+uniform sampler3D dense,farther;
+uniform float sharpened;
+#endif
+const int scouted=0;
+#else
 layout(location=0) out vec4 frag;
-#ifndef SCOUT
+#endif
+#if !defined(SCOUT)&&!defined(SOLID)
 layout(location=1) out vec2 depth; // mean and far edge of the visible cloud
 uniform sampler2D ahead; // distance to the first cloud for blocks of pixels
 uniform int scouted;
@@ -66,7 +80,7 @@ float forwardPhase(float mu,float g){
 // Where the light samples sit towards the sun and the length each stands for,
 // in km. Together with the first 10 m they reach 800 m, then the cache follows.
 const vec2 SHADOW[5]=vec2[5](vec2(.032,.045),vec2(.092,.075),vec2(.195,.13),vec2(.365,.21),vec2(.635,.33));
-vec3 scatter(vec3 p,float mu,float k,float phase,float T){
+float shadowDepth(vec3 p,float k,float T){
   vec3 uv=coord(p);
   // The sun as seen from inside the turned and sheared volume.
   vec3 toSun=(carry(release(p)+.205*sun)-p)/.205;
@@ -93,7 +107,11 @@ vec3 scatter(vec3 p,float mu,float k,float phase,float T){
     reach=.205;
   }
   vec4 cache=textureLod(lighting,uv+reach*dir,0.);
-  float tau=depth*extinction+(1./max(.022,cache.r)-1.)/.24;
+  return depth*extinction+(1./max(.022,cache.r)-1.)/.24;
+}
+vec3 scatter(vec3 p,float mu,float k,float phase,float T){
+  vec3 uv=coord(p);
+  float tau=shadowDepth(p,k,T);
   float h=sat((p.y+.22)/(origin.y*2.2));
   vec4 aperture=textureLod(lighting,uv,0.);
   float openSky=aperture.g;
@@ -117,6 +135,52 @@ vec3 scatter(vec3 p,float mu,float k,float phase,float T){
   return (direct*beam+scattering*reflected*(diagnostic==4&&gl_FragCoord.x<resolution.x*reveal?0.:1.))*shoulder;
 }
 
+#ifdef FROZEN
+uniform sampler3D solid,glow,suns,skies,slopes;
+uniform float simulated,thick,relief;
+// Sunlight against the sky, and how far a few collisions spread it. Both are
+// set by eye, so that a stored cloud is about as bright as a moving one.
+const float SUN=.4,SPREAD=.6;
+uniform float voxels; // samples per km of the solid
+vec4 solidAt(vec3 p){return textureLod(solid,coord(p),log2(max(1.,footprint*voxels)));}
+vec3 toward; // the view ray
+float phaseOnce,phaseFew;
+float open_;
+vec3 shares; // of the sky's three colours in the light at this point
+vec3 simulatedLight(vec3 p,float mu,float tau){
+  vec3 uv=coord(p);
+  vec4 a=textureLod(suns,uv,0.),b=textureLod(skies,uv,0.);
+  // Light that met no droplet, light that met a few and hardly turned, and
+  // light that wandered. Only the last is smooth enough for the coarse volume.
+  float once=phaseOnce*exp(-tau);
+  float few=phaseFew*(exp(-(1.-PEAK)*tau)-exp(-tau));
+  float many=max(0.,a.x+dot(a.yzw,toward));
+  // Droplets absorb nothing, so shade under an even sky is almost flat. Relief
+  // darkens what faces little open sky. It is a choice of look, zero is physics.
+  open_=1.;
+  if(relief>0.){vec2 o=textureLod(glow,uv,0.).rg;open_=mix(1.,.47+.85*max(o.x,.75*o.y),relief);}
+  shares=b.rgb*max(0.,1.+dot(textureLod(slopes,uv,0.).xyz,toward)/max(1e-4,b.x+b.y+b.z));
+  return SUN*direct*(once+scattering*(few+many));
+}
+vec3 shade(vec3 p,float mu,float tau,float phase){
+  if(simulated>.5)return simulatedLight(p,mu,tau);
+  vec4 soft=textureLod(glow,coord(p),0.);
+  float h=sat((p.y+.22)/(origin.y*2.2)),openSky=soft.r,indirect=soft.b;
+  // Successive orders have shorter effective optical paths and broader lobes.
+  float beam=phase*exp(-tau);
+  float multiple=(.406+.103*mu)*exp(-.32*tau)+(.221+.02*mu)*exp(-.094*tau)+.068*exp(-.034*tau);
+  vec3 fill=sky*(.038+.095*h+(.16+.34*h)*openSky)+bounce*(.245+.19*(1.-h));
+  float baseLight=kind==4?1.06:kind==6?.73:.24;
+  fill+=soft.g*baseLight*(bounce*.76+direct*.041+sky*.092);
+  vec3 reflected=direct*(multiple+indirect)+fill;
+  // In frontal light, leave headroom for surface relief. Broadly occluded
+  // pockets collect less diffuse light than the sun-facing ridges.
+  float back=smoothstep(.03,.91,-mu);
+  float relief=mix(.42,1.,openSky);
+  float shoulder=mix(1.,.49*relief+.06,back);
+  return (direct*beam+scattering*reflected*(diagnostic==4&&gl_FragCoord.x<resolution.x*reveal?0.:1.))*shoulder;
+}
+#endif
 vec2 intersect(vec3 p,vec3 rd){
   vec3 r=mix(vec3(-1.),vec3(1.),step(0.,rd))/max(abs(rd),vec3(1e-6));
   vec3 box=span;
@@ -163,12 +227,20 @@ vec3 integrate(vec3 rd,float mu,float jitter,out float transmittance,out vec2 co
   vec2 bounds=cloudBounds(rd);
   float limit=blanket()?DECK:max(length(origin-eye)+.54*length(span),1.);
   float phase=.22+.335*forwardPhase(mu,.64)+.043*forwardPhase(mu,.89)+.13*forwardPhase(mu,-.28);
+#ifdef FROZEN
+  vec3 mix3=vec3(0.);float amount=0.,shown=0.;
+  toward=rd;phaseOnce=droplet(mu);phaseFew=hg(mu,SPREAD);
+#endif
   float T=1.;
   vec3 sum=vec3(0.);
   float t=bounds.x;
   float first=0.,second=0.;
   float pixel=2.*tan(fov*.5)/detail;
+#ifdef FROZEN
+  float clear=-.03; // erosion is already in the solid
+#else
   float clear=clearance();
+#endif
   float d=-.5;
   float start=0.;
   if(scouted==1){
@@ -197,10 +269,18 @@ vec3 integrate(vec3 rd,float mu,float jitter,out float transmittance,out vec2 co
     bool split=quality>0&&extinction*ds>.3;
     int parts=1;
     vec3 p;
+#ifdef FROZEN
+    vec4 s;
+#endif
     if(split&&d>clear-margin&&d<.2+margin)parts=2;
     else{
+#ifdef FROZEN
+      p=eye+(t+jitter*ds)*rd;
+      s=solidAt(p);d=s.r;
+#else
       p=advect(eye+(t+jitter*ds)*rd);
       d=textureLod(field,coord(p),0.).r-.5;
+#endif
       if(d<clear-margin){
         // After erosion and advection d is not a safe distance. Skipping
         // ahead can cross a thin wisp and shift every subsequent sample.
@@ -213,25 +293,45 @@ vec3 integrate(vec3 rd,float mu,float jitter,out float transmittance,out vec2 co
     for(int j=0;j<parts;++j){
       float at=t+(float(j)+jitter)*dt;
       if(parts>1){
+#ifdef FROZEN
+        p=eye+at*rd;
+        s=solidAt(p);d=s.r;
+#else
         p=advect(eye+at*rd);
         d=textureLod(field,coord(p),0.).r-.5;
+#endif
       }
+#ifdef FROZEN
+      float eroded=d;
+#else
       if(d<clear)continue;
       float eroded=d<.39?boundary(p,d,quality>0?3:2):d;
+#endif
       float k=mask(eroded);
       if(k<=.0002)continue;
+#ifdef FROZEN
+      vec3 light=shade(p,mu,s.g,phase);
+#else
       vec3 light=scatter(p,mu,k,phase,T);
+#endif
       // Resolve depth inside saturated fog with a short near-field fade.
       // It keeps eddies visible while flying a few metres from a dense lobe.
-      float local=k;
+      float local=k,near=1.;
       if(at<1.4){
+#ifdef FROZEN
+        p=advect(p);
+#endif
         vec4 eddy=noise3(p*.93-seconds*.001);
         float wet=smoothstep(.12,.84,.62*eddy.r+.38*eddy.b);
         float nearFade=smoothstep(.16,1.4,at);
         local*=mix(.024+.14*wet,1.,nearFade);
-        light*=mix(.54+wet*.87,1.,nearFade);
+        near=mix(.54+wet*.87,1.,nearFade);
+        light*=near;
       }
       float w=T*(1.-exp(-local*extinction*dt));
+#ifdef FROZEN
+      if(simulated>.5){mix3+=w*near*shares;amount+=w*near;shown+=w*near*open_;}
+#endif
       first+=w*at;
       second+=w*at*at;
       sum+=w*light;
@@ -239,6 +339,17 @@ vec3 integrate(vec3 rd,float mu,float jitter,out float transmittance,out vec2 co
     }
     t+=ds;
   }
+#ifdef FROZEN
+  if(simulated>.5&&T<1.){
+    // The sky behind, seen through droplets that turned its light a little.
+    float a=thick*(1.-PEAK),through=abs(a-1.)<.02?-T*log(max(T,1e-9)):(pow(max(T,1e-9),a)-T)/(1.-a);
+    // A cloud absorbs nothing, so under an even sky it would look like the sky.
+    // That fixes the total, and the stored shares only decide the colour.
+    mix3+=PEAK*through*skyWeights(rd);
+    mix3*=shown/max(1e-6,mix3.x+mix3.y+mix3.z);
+    sum+=scattering*(mix3.x*zenith+mix3.y*horizon+mix3.z*below);
+  }
+#endif
   float seen=1.-T;
   T*=smoothstep(rest,2.*rest,T);
   if(quality<2&&seen>0.){
@@ -269,8 +380,12 @@ vec3 integrate(vec3 rd,float mu,float jitter,out float transmittance,out vec2 co
       vec3 q=eye+len*((float(i)+jitter)/float(n))*rd;
       vec2 interval=intersect(q,sun);
       if(interval.x>=interval.y)continue;
+#ifdef FROZEN
+      float visibility=textureLod(glow,coord(q+sun*interval.x),0.).a;
+#else
       vec3 uv=coord(advect(q+sun*interval.x));
       float visibility=textureLod(lighting,uv,.0).r;
+#endif
       occluded+=(1.-visibility*visibility)*exp(-.093*interval.x);
     }
     float path=occluded*len/float(n);
@@ -403,6 +518,36 @@ vec3 film(vec3 x){
   vec3 v=x*(1.32*x+.159)/(x*(1.32*x+.95)+.224);
   return pow(max(v,vec3(0.)),vec3(.48));
 }
+#ifdef SOLID
+vec4 store(float z){
+  vec3 p=advect(world(vec3(gl_FragCoord.xy,slice+z+.5)*texel));
+#ifdef DENSE
+  float d=textureLod(field,coord(p),0.).r-.5;
+  if(d<clearance()-.06)return vec4(0.);
+  return vec4(mask(d<.39?boundary(p,d,3):d));
+#elif defined(SOFT)
+  vec3 uv=coord(p);
+  vec4 a=textureLod(lighting,uv,0.);
+  float indirect=textureLod(lighting,uv,2.).b*.31+textureLod(lighting,uv+UP*.042,3.6).b*.52;
+  return vec4(a.g,a.a,indirect,a.r);
+#else
+  float d=textureLod(field,coord(p),0.).r-.5;
+  if(d<clearance()-.06)return vec4(max(d,-.5),40.,0.,0.);
+  if(d<.39)d=boundary(p,d,3);
+  if(sharpened<.5)return vec4(clamp(d,-.5,.5),min(shadowDepth(p,mask(d),1.),200.),0.,0.);
+  // Walk the finished shape towards the sun, then take over the stored rest.
+  vec3 at=world(vec3(gl_FragCoord.xy,slice+z+.5)*texel);
+  float sum=0.,t=0.;
+  for(int i=0;i<26;i++){
+    float ds=.02*exp2(floor(float(i)/9.));
+    sum+=ds*textureLod(dense,coord(at+(t+.5*ds)*sun),floor(float(i)/9.)).r;
+    t+=ds;
+  }
+  return vec4(clamp(d,-.5,.5),min(sum*extinction+textureLod(farther,coord(at+t*sun),0.).r,200.),0.,0.);
+#endif
+}
+void main(){o0=store(0.);o1=store(1.);o2=store(2.);o3=store(3.);}
+#else
 void main(){
   vec2 uv=(2.*(gl_FragCoord.xy+subpixel)-resolution)/resolution.y;
   uv=mat2(cos(roll),sin(roll),-sin(roll),cos(roll))*uv;
@@ -425,7 +570,7 @@ void main(){
     color=inspectVolume(rd,jitter);
   }else{
     vec3 rad=integrate(rd,mu,jitter,transmittance,depth);
-    vec2 edge=gl_FragCoord.xy/resolution-.5;
+    vec2 edge=(gl_FragCoord.xy/resolution-.5)*margin;
     color=film(rad*(1.-.47*dot(edge,edge)));
   }
   if(diagnostic>0&&reveal>0.&&reveal<1.&&abs(edgeX)<1.)color=vec3(1.);
@@ -434,3 +579,5 @@ void main(){
   frag=vec4(color,transmittance);
 #endif
 }
+
+#endif

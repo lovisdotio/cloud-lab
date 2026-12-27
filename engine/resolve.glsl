@@ -23,11 +23,15 @@ vec2 previous(float code){
   vec3 delta=normalize(ahead+tan(fov*.5)*(uv.x*right+uv.y*up));
   if(code<.999){
     vec3 p=eye+delta*depthOf(code);
-    // Undo shear and rotation exactly, then correct once for the eddies.
-    vec3 q=advectAt(p,seconds);
-    vec3 still=carryAt(p,seconds);
-    still-=advectAt(releaseAt(still,lastSeconds),lastSeconds)-q;
-    delta=releaseAt(still,lastSeconds)-lastEye;
+    // A cloud that stands still moves with the camera alone.
+    if(seconds==lastSeconds)delta=p-lastEye;
+    else{
+      // Undo shear and rotation exactly, then correct once for the eddies.
+      vec3 q=advectAt(p,seconds);
+      vec3 still=carryAt(p,seconds);
+      still-=advectAt(releaseAt(still,lastSeconds),lastSeconds)-q;
+      delta=releaseAt(still,lastSeconds)-lastEye;
+    }
   }
   basis(lastAngles,right,up,ahead);
   float z=dot(delta,ahead);
