@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cloud Lab · Orbit</title>
+<style>
+  body { margin:0; background:#182031; color:white; font:14px system-ui; overflow:hidden }
+  canvas { display:block; width:100vw; height:100dvh; cursor:grab; touch-action:none }
+  canvas:focus-visible { outline:2px solid white; outline-offset:-4px }
+  form,output { position:fixed; bottom:24px; left:24px; padding:12px 20px; background:#141721bb; border-radius:32px }
+  form { display:flex; gap:16px }
+  select { font:inherit; color:white; background:#141721; border:0 }
+</style>
+<canvas tabindex="0" aria-label="A cloud. Drag or use the arrow keys to orbit, scroll or press plus and minus to zoom."></canvas>
+<output>Preparing the sky…</output>
+<form hidden>
+  <label>Cloud <select name="cloud"></select></label>
+  <label>Light <select name="lighting"></select></label>
+</form>
+<script type="module">
+  import {createCloudRenderer, clouds, lighting, scene} from '../engine/index.mjs'
+  import {Camera} from './camera.mjs'
+
+  const canvas = document.querySelector('canvas')
+  const status = document.querySelector('output')
+  const form = document.querySelector('form')
+  // The decks have no stored shape, see engine/README.md.
+  for (const id in clouds) if (id !== 'sea' && id !== 'stratocumulus') form.cloud.add(new Option(clouds[id].name, id))
+  for (const id in lighting) form.lighting.add(new Option(lighting[id].name, id))
+  form.lighting.value = 'gold'
+
+  try {
+    const engine = await createCloudRenderer(canvas)
+    let state = scene(), rig = new Camera(state.cloud, innerWidth/innerHeight)
+    const zoom = factor => {
+      const {distance} = clouds[state.cloud]
+      const wanted = Math.min(2.5*distance, Math.max(.4, rig.radius*factor))
+      rig.fly(rig.radius - wanted)
+    }
+    form.onchange = () => {
+      const {cloud} = state
+      state = scene({cloud: form.cloud.value, lighting: form.lighting.value})
+      if (cloud !== state.cloud) rig = new Camera(state.cloud, innerWidth/innerHeight)
+    }
+
+    const held = new Map()
+    let gap = 0
+    canvas.onpointerdown = e => {
+      held.set(e.pointerId, [e.clientX, e.clientY])
+      gap = 0
+      canvas.setPointerCapture(e.pointerId)
+    }
+    canvas.onpointermove = e => {
+      const from = held.get(e.pointerId)
+      if (!from) return
+      held.set(e.pointerId, [e.clientX, e.clientY])
+      if (held.size === 1) {
+        rig.rotate((e.clientX - from[0])*3/innerHeight, (e.clientY - from[1])*3/innerHeight)
+      } else {
+        const [a, b] = [...held.values()], now = Math.max(1, Math.hypot(a[0] - b[0], a[1] - b[1]))
+        if (gap) zoom(gap/now)
+        gap = now
+      }
+    }
+    canvas.onpointerup = canvas.onpointercancel = e => { held.delete(e.pointerId); gap = 0 }
+    canvas.addEventListener('wheel', e => {
+      e.preventDefault()
+      zoom(Math.exp((e.deltaMode ? e.deltaY*33 : e.deltaY)*.0012))
+    }, {passive: false})
+    canvas.onkeydown = e => {
+      const act = {ArrowLeft: () => rig.rotate(.05, 0), ArrowRight: () => rig.rotate(-.05, 0),
+        ArrowUp: () => rig.rotate(0, .05), ArrowDown: () => rig.rotate(0, -.05),
+        '+': () => zoom(.93), '=': () => zoom(.93), '-': () => zoom(1.07)}[e.key]
+      if (act) { e.preventDefault(); act() }
+    }
+
+    function resize() {
+      const scale = Math.min(devicePixelRatio, Math.sqrt(2.1e6 / (innerWidth*innerHeight)))
+      canvas.width = Math.max(1, Math.round(innerWidth*scale))
+      canvas.height = Math.max(1, Math.round(innerHeight*scale))
+      rig.resize(innerWidth/innerHeight)
+    }
+    function tick(now) {
+      engine.glide(state, rig.view, now / 1000)
+      requestAnimationFrame(tick)
+    }
+    addEventListener('resize', resize)
+    resize()
+    status.hidden = true
+    form.hidden = false
+    requestAnimationFrame(tick)
+  } catch (error) {
+    status.textContent = error.message
+  }
+</script>
+</html>
