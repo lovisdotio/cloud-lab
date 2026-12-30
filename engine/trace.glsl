@@ -132,7 +132,11 @@ vec3 integrate(vec3 rd,float mu,float jitter,vec3 background,vec3 air,out float 
   float T=1.;
   vec3 sum=vec3(0.);
   float t=bounds.x;
-  float stepSize=quality==2?.023:quality==1?.045:.062;
+  // Keep raymarch intervals strictly continuous through clear air (branching step
+  // sizes on density shifts sample phases and makes thin rims pop in motion). Use
+  // a finer motion step (0.028 km on quality 0, 0.026 km on quality 1) so backlit
+  // tufts are not undersampled into a binary screendoor during 1-spp flight.
+  float stepSize=quality==2?.023:quality==1?.026:.028;
   float first=0.;
   // At the finest step the longest diagonal takes ~930 intervals.
   // Preserve coverage even for a ray starting inside the volume.

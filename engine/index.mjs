@@ -15,16 +15,25 @@ uniform float filtering;
 uniform vec2 emitter;
 uniform vec3 shaft;
 out vec4 frag;
-vec3 denoise(vec2 uv,vec3 center){
-  // Range-weighted neighbours reduce the dither during single-sample motion.
-  vec3 sum=center;
+vec3 denoise(vec2 uv,vec4 center){
+  // Bilateral 3x3 filter to cancel single-sample Interleaved Gradient Noise along
+  // wispy cloud edges. Weighting both colour and transmittance (alpha) keeps
+  // sky-vs-cloud boundaries coherent while preserving solid silhouettes.
+  vec3 sum=center.rgb;
   float total=1.;
   for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){
     if(x==0&&y==0)continue;
-    vec3 next=textureLod(imageTex,uv+vec2(x,y)/resolution,0.).rgb;
-    vec3 delta=next-center;
-    float w=1./(1.+dot(delta,delta)*17.);
-    sum+=w*next;
+    vec4 next=textureLod(imageTex,uv+vec2(x,y)/resolution,0.);
+    vec3 dColor=next.rgb-center.rgb;
+    // Transmittance swings faster than tone-mapped colour on thin rims; damp its
+    // contribution so opposing-phase dither samples still average together.
+    float dAlpha=(next.a-center.a)*.65;
+    // Approximate a 2D Gaussian footprint (1.0 center, 0.75 axial, 0.5 diagonal).
+    float spatial=(x!=0&&y!=0)?.5:.75;
+    // Range softness (5.5 vs original 17.0): gentle enough to blend opposing dither
+    // taps across wispy edges, steep enough to stop bleeding across opaque silhouettes.
+    float w=spatial/(1.+(dot(dColor,dColor)+dAlpha*dAlpha)*5.5);
+    sum+=w*next.rgb;
     total+=w;
   }
   return sum/total;
@@ -49,12 +58,13 @@ vec3 lightShafts(vec2 uv,float noise){
 }
 void main(){
   vec2 uv=gl_FragCoord.xy/resolution;
-  vec3 image=textureLod(imageTex,uv,0.).rgb;
+  vec4 sample0=textureLod(imageTex,uv,0.);
+  vec3 image=sample0.rgb;
   vec3 soft=textureLod(imageTex,uv,1.35).rgb;
   vec3 bloom=textureLod(imageTex,uv,3.).rgb*.64+textureLod(imageTex,uv,5.).rgb*.36;
   float grain=fract(52.982*fract(dot(gl_FragCoord.yx,vec2(.06711056,.00583715))))-.5;
   vec3 glow=max(bloom-.57,0.)*.21;
-  if(filtering>0.)image=mix(image,denoise(uv,image),filtering);
+  if(filtering>0.)image=mix(image,denoise(uv,sample0),filtering);
   vec3 beams=lightShafts(uv,grain+.5);
   frag=vec4(image+.33*(1.-filtering)*(image-soft)+(glow+beams)*(1.-image)+grain*.009,1.);
 }`;
@@ -166,7 +176,7 @@ export async function createCloudRenderer(canvas){
   }
 
   let lobes,measureState,points;
-  let formKey='',fieldKey='',lightKey='',previous='',offset,sequence=0,size='';
+  let formKey='',fieldKey='',lightKey='',previous='',offset,sequence=0,inStill=false,size='';
   function draw(options={},camera,time=0,{quality=1,accumulate=true,history=.88}={}){
     const s=scene(options);
     const {cloud,seed,erosion,density,elevation,bearing,wind,scattering,rays,haze,exposure}=s;
@@ -243,13 +253,29 @@ export async function createCloudRenderer(canvas){
     const edge=Math.min(emitter[0],emitter[1],1-emitter[0],1-emitter[1]);
     const energy=!(s.pass&&s.reveal>=1)&&depth>0?Math.min(1,Math.max(0,edge*8))*rays*haze*lamp.halo:0;
     const shaft=lamp.direct.map(c=>Math.sqrt(c)*energy*1.54);
-    finishFrame({imageTex:4,resolution:[w,h],emitter,shaft,filtering:quality===0?.74:0});
+    // Fade single-sample edge denoising out over 6 accumulated frames as temporal
+    // history resolves the raymarch dither. Diagnostic views and multi-sample still()
+    // captures stay unfiltered so cutaways, contours, and stills retain full crispness.
+    const convergeFrames=6;
+    const remainingNoise=Math.max(0,1-sequence/convergeFrames);
+    // Per-tier peak filter blend on a 1-spp frame (coarser steps need stronger smoothing;
+    // quality 0 keeps a light 0.35 floor for its coarser marching step).
+    const filtering=s.pass||inStill?0
+      :quality===0?Math.max(.35,.9*remainingNoise)
+      :quality===1?.88*remainingNoise
+      :.55*remainingNoise;
+    finishFrame({imageTex:4,resolution:[w,h],emitter,shaft,filtering});
     triangle();
     sequence++;
     return canvas;
   }
   function still(options,camera,time=0,samples=8){
-    for(let i=0;i<samples;i++)draw(options,camera,time,{quality:2,accumulate:i!==0,history:1});
+    inStill=true;
+    try{
+      for(let i=0;i<samples;i++)draw(options,camera,time,{quality:2,accumulate:i!==0,history:1});
+    }finally{
+      inStill=false;
+    }
     return canvas;
   }
   let read;
